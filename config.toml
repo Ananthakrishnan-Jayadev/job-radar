@@ -27,6 +27,10 @@ rate_limit_wait_seconds = 5.0
 rate_limited_delay_seconds = 2.0
 
 [workday]
+# false pauses all Workday boards: scans skip them (no requests at all) and
+# they don't count as failing. Use it while Workday's bot protection blocks
+# the scan; set it back to true (and restart) to try again.
+enabled = true
 # List every Canadian job when a board has at most this many;
 # above it, search per saved search instead.
 max_list = 400

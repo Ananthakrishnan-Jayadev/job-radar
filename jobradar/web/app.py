@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from .. import backup, candidates, dashboard, db, enrich, levels, manual, queries, removal, resumes, tracking
+from .. import backup, candidates, dashboard, db, enrich, levels, manual, queries, removal, resumes, scan, tracking
 from ..apply.browser import playwright_ready
 from ..apply.greenhouse import ApplyError
 from ..apply.run import plan_application
@@ -742,7 +742,9 @@ def create_app(settings: Settings, db_path: Path | None = None,
 
     @app.get("/api/boards/failing")
     def failing_boards(conn: sqlite3.Connection = Conn):
-        return {"after": queries.FAILING_AFTER, "boards": queries.failing_boards(conn)}
+        paused = scan.paused_systems(settings)
+        return {"after": queries.FAILING_AFTER, "boards": queries.failing_boards(conn, paused=paused),
+                "paused": sorted(paused)}
 
     # scans
 

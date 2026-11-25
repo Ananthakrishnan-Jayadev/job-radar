@@ -237,7 +237,9 @@ remaining Workday companies are skipped until the next scan rather than
 asked again. If Workday's bot protection (Cloudflare) challenges a request,
 nothing is retried and the rest of Workday waits for the next scan: Job
 Radar doesn't try to get past such checks, it asks less often until they
-clear. Job pages for postings older than the age limit are never opened.
+clear. Job pages for postings older than the age limit are never opened. To pause Workday altogether (no requests, not counted as failing), set
+`[workday] enabled = false` in `config.local.toml` and restart; the Scans
+page says it's paused.
 
 Not read (yet): iCIMS, Avature, Oracle Cloud, ADP, Taleo and Eploy (FDM
 Group's careers site, which pages its list with form posts). Adding such a

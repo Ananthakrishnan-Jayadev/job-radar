@@ -70,6 +70,11 @@ class ScanSummary:
         return sum(o.jobs_closed for o in self.outcomes)
 
 
+def paused_systems(settings: Settings) -> set[str]:
+    """Job systems whose boards are paused in the settings (skipped, not failing)."""
+    return set() if settings.workday.enabled else {"workday"}
+
+
 def load_boards(conn: sqlite3.Connection, company: str | None = None) -> list[Board]:
     """Enabled boards that have a connector, optionally for one company (by name)."""
     sql = """
@@ -207,7 +212,8 @@ async def scan_async(
     progress: Callable[[BoardOutcome], None] | None = None,
     today=None,
 ) -> ScanSummary:
-    boards = load_boards(conn, company)
+    paused = paused_systems(settings)
+    boards = [b for b in load_boards(conn, company) if b.system not in paused]
     seen_at = db.now()
     with conn:
         scan_id = conn.execute("INSERT INTO scans (started_at) VALUES (?)", (seen_at,)).lastrowid

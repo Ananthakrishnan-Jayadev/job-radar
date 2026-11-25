@@ -80,7 +80,8 @@ def cmd_scan(args) -> int:
     print("Scanning..." if not args.company else f"Scanning {args.company}...")
     summary = run_scan(conn, settings, company=args.company, progress=_print_outcome)
     if not summary.outcomes:
-        print("No enabled boards to scan. Run `jobradar seed` first, or check the company name.")
+        paused = " Workday is paused ([workday] enabled = false)." if not settings.workday.enabled else ""
+        print("No enabled boards to scan. Run `jobradar seed` first, or check the company name." + paused)
         return 1
     stored = conn.execute("SELECT COUNT(*) FROM jobs WHERE closed_at IS NULL").fetchone()[0]
     print(f"\nDone: {summary.boards_ok} boards ok, {summary.boards_failed} failed. "

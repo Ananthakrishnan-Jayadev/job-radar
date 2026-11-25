@@ -132,7 +132,16 @@ function ScanDetail({ id }: { id: number }) {
 function BoardHealth({ version }: { version: string }) {
   const failing = useLoad(() => api.failingBoards(), version);
   const [error, setError] = useState<string | null>(null);
-  if (!failing.data || failing.data.boards.length === 0) return null;
+  if (!failing.data) return null;
+  // Workday paused in the settings: say so, since its companies aren't scanned.
+  const pausedNote = failing.data.paused.includes("workday") && (
+    <p className="notice paused-note">
+      Workday scanning is paused (<code>[workday] enabled = false</code> in <code>config.local.toml</code>), so
+      companies on Workday aren't scanned and aren't listed as failing. Their Careers links still work. To try
+      again, set it to <code>true</code> and restart the app.
+    </p>
+  );
+  if (failing.data.boards.length === 0) return pausedNote || null;
 
   async function switchOff(id: number) {
     setError(null);
@@ -146,6 +155,7 @@ function BoardHealth({ version }: { version: string }) {
 
   return (
     <section className="panel board-health">
+      {pausedNote}
       <h2>Boards that keep failing</h2>
       <p className="hint">
         These failed their last {failing.data.after} scans or more. The company may have moved to another job system:

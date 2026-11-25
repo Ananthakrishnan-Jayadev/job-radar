@@ -443,9 +443,11 @@ def failure_streaks(conn: sqlite3.Connection) -> dict[int, int]:
     return dict(conn.execute(_STREAK).fetchall())
 
 
-def failing_boards(conn: sqlite3.Connection, at_least: int = FAILING_AFTER) -> list[dict]:
+def failing_boards(conn: sqlite3.Connection, at_least: int = FAILING_AFTER,
+                   paused: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """Enabled boards that failed their last *at_least* scans or more, worst first,
-    with the latest error and when they last worked."""
+    with the latest error and when they last worked. Boards of *paused* job
+    systems are left out: they aren't being scanned."""
     streaks = {b: n for b, n in failure_streaks(conn).items() if n >= at_least}
     if not streaks:
         return []
@@ -456,7 +458,7 @@ def failing_boards(conn: sqlite3.Connection, at_least: int = FAILING_AFTER) -> l
         FROM boards b JOIN companies c ON c.id = b.company_id
         WHERE b.enabled = 1 AND b.id IN ({_marks(list(streaks))})
     """, list(streaks)).fetchall()
-    found = [{**dict(r), "failures": streaks[r["id"]]} for r in rows]
+    found = [{**dict(r), "failures": streaks[r["id"]]} for r in rows if r["system"] not in paused]
     return sorted(found, key=lambda r: (-r["failures"], r["company"].lower()))
 
 

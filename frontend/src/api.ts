@@ -126,7 +126,8 @@ export const api = {
   applyState: () => request<ApplyState>("GET", "/api/apply/current"),
   backupStatus: () => request<BackupStatus>("GET", "/api/backup"),
   makeBackup: () => request<BackupStatus>("POST", "/api/backup"),
-  failingBoards: () => request<{ after: number; boards: FailingBoard[] }>("GET", "/api/boards/failing"),
+  failingBoards: () =>
+    request<{ after: number; boards: FailingBoard[]; paused: string[] }>("GET", "/api/boards/failing"),
   applications: () => request<Applications>("GET", "/api/applications"),
   currentTask: () => request<TaskState>("GET", "/api/tasks/current"),
 

@@ -29,6 +29,10 @@ DEFAULT_SEARCH_TERMS = ["data", "machine learning", "artificial intelligence", "
 
 @dataclass
 class WorkdaySettings:
+    # False pauses every Workday board: scans skip them entirely (no requests),
+    # and they aren't counted as failing. For when Workday's bot protection
+    # blocks the scan; set back to True to try again.
+    enabled: bool = True
     max_list: int = 400
     max_details_per_scan: int = 15
     delay_seconds: float = 1.0
