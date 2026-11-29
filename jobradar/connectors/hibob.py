@@ -24,7 +24,7 @@ from ..http import HttpClient
 from ..locations import from_parts
 from ..models import Board, RawJob
 from ._common import (
-    FetchContext, FetchResult, clean_title, format_salary, html_to_text, iso_date, join_text, workplace,
+    FetchContext, FetchResult, clean_title, html_to_text, iso_date, join_text, salary_fields, workplace,
 )
 
 SITE = "https://{slug}.careers.hibob.com"
@@ -46,8 +46,6 @@ def _job(item: dict, site: str, canadian: bool) -> RawJob:
     location = from_parts(city, None, country, remote=kind == "remote",
                           raw=", ".join(dict.fromkeys(p for p in (office, country) if p)),
                           canadian_company=canadian)
-    low, high = item.get("payTransparencyMinSalary"), item.get("payTransparencyMaxSalary")
-    currency = item.get("payTransparencySalaryCurrency")
     return RawJob(
         external_id=str(item["id"]),
         title=clean_title(item.get("title")),
@@ -57,10 +55,8 @@ def _job(item: dict, site: str, canadian: bool) -> RawJob:
         employment_type=item.get("employmentType") or None,
         workplace=kind,
         posted_at=iso_date(item.get("publishedAt")),
-        salary_text=format_salary(low, high, currency, item.get("payTransparencySalaryPayPeriod")),
-        salary_min=low,
-        salary_max=high,
-        currency=currency,
+        **salary_fields(item.get("payTransparencyMinSalary"), item.get("payTransparencyMaxSalary"),
+                        item.get("payTransparencySalaryCurrency"), item.get("payTransparencySalaryPayPeriod")),
         description=join_text(*(html_to_text(item.get(k)) for k in
                                  ("description", "responsibilities", "requirements", "benefits"))),
     )

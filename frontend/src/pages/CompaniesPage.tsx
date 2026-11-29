@@ -45,7 +45,7 @@ function compare(a: Company, b: Company, { key, dir }: Sort<SortKey>): number {
 }
 
 export default function CompaniesPage() {
-  const { meta, dataVersion, task, watchTask, refresh } = useApp();
+  const { meta, dataVersion, task, runTask, refresh } = useApp();
   const [bulkBusy, setBulkBusy] = useState(false);
   // Companies whose status just changed: their status cell flashes once.
   const [changed, setChanged] = useState<Set<number>>(new Set());
@@ -70,23 +70,8 @@ export default function CompaniesPage() {
 
   const rows = [...(companies.data ?? [])].sort((a, b) => compare(a, b, sort));
 
-  async function fillSizes() {
-    setTaskError(null);
-    try {
-      watchTask(await api.fillAllSizes());
-    } catch (err) {
-      setTaskError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  async function findBoards() {
-    setTaskError(null);
-    try {
-      watchTask(await api.findMissingBoards());
-    } catch (err) {
-      setTaskError(err instanceof Error ? err.message : String(err));
-    }
-  }
+  const fillSizes = () => runTask(api.fillAllSizes, setTaskError);
+  const findBoards = () => runTask(api.findMissingBoards, setTaskError);
 
   // Only ticks on companies still listed count (a filter may hide some).
   const tickedRows = rows.filter((c) => ticked.has(c.id));
@@ -122,9 +107,14 @@ export default function CompaniesPage() {
   const withoutBoard = (companies.data ?? []).filter((c) => c.boards.every((b) => b.system === "manual")).length;
 
   async function setStatus(company: Company, status: CompanyStatus) {
-    const updated = await api.patchCompany(company.id, { status });
-    companies.setData((list) => list?.map((c) => (c.id === updated.id ? updated : c)));
-    flash([updated.id]);
+    setTaskError(null);
+    try {
+      const updated = await api.patchCompany(company.id, { status });
+      companies.setData((list) => list?.map((c) => (c.id === updated.id ? updated : c)));
+      flash([updated.id]);
+    } catch (err) {
+      setTaskError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (

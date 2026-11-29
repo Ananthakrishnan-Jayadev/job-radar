@@ -20,7 +20,7 @@ from . import db
 
 PREFIX = "removed-companies-"
 
-_TRACKED = "(j.status <> 'new' OR j.notes <> '' OR j.applied_at IS NOT NULL)"
+_TRACKED = db.tracked("j.")
 
 
 def _marks(ids: list[int]) -> str:

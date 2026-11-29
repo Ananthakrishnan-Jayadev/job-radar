@@ -1,6 +1,8 @@
 // The jobs list keeps its filters in the URL, using the API's own parameter
 // names, so a view can be bookmarked, saved as a search, or sent to export.
 
+import { readStore, writeStore } from "./store";
+
 export function getList(params: URLSearchParams, key: string): string[] {
   return (params.get(key) ?? "")
     .split(",")
@@ -41,39 +43,22 @@ const RESULTS_KEY = "jobradar-results";
 
 /** Remember the jobs list's search, so a job opened in a new tab can go back to it. */
 export function rememberResults(params: URLSearchParams): void {
-  try {
-    localStorage.setItem(RESULTS_KEY, params.toString());
-  } catch {
-    // Storage refused (private window): "Back to results" then opens the plain list.
-  }
+  writeStore(RESULTS_KEY, params.toString());
 }
 
 /** The jobs list as last seen: "/?q=...", or "/" when there's none. */
 export function lastResults(): string {
-  try {
-    const search = localStorage.getItem(RESULTS_KEY);
-    return search ? `/?${search}` : "/";
-  } catch {
-    return "/";
-  }
+  const search = readStore(RESULTS_KEY);
+  return search ? `/?${search}` : "/";
 }
 
 const START_KEY = "jobradar-start-search";
 
 /** The saved search the Jobs page opens with (its address query), or null for all jobs. */
 export function startSearch(): string | null {
-  try {
-    return localStorage.getItem(START_KEY);
-  } catch {
-    return null;
-  }
+  return readStore(START_KEY);
 }
 
 export function setStartSearch(search: string | null): void {
-  try {
-    if (search) localStorage.setItem(START_KEY, search);
-    else localStorage.removeItem(START_KEY);
-  } catch {
-    // Storage refused (private window): the Jobs page opens on all jobs.
-  }
+  writeStore(START_KEY, search || null);
 }

@@ -15,7 +15,7 @@ from __future__ import annotations
 from ..http import HttpClient
 from ..locations import from_parts
 from ..models import Board, RawJob
-from ._common import FetchContext, FetchResult, clean_title, format_salary, html_to_text, join_text, workplace
+from ._common import FetchContext, FetchResult, clean_title, html_to_text, join_text, salary_fields, workplace
 
 API = "https://{slug}.pinpointhq.com/postings.json"
 
@@ -42,10 +42,7 @@ def _job(item: dict, canadian: bool) -> RawJob:
         department=((item.get("job") or {}).get("department") or {}).get("name"),
         employment_type=item.get("employment_type_text"),
         workplace=kind,
-        salary_text=format_salary(low, high, currency, item.get("compensation_frequency")) if shown else None,
-        salary_min=low,
-        salary_max=high,
-        currency=currency,
+        **salary_fields(low, high, currency, item.get("compensation_frequency")),
         description=join_text(*(html_to_text(item.get(k)) for k in
                                  ("description", "key_responsibilities", "skills_knowledge_expertise", "benefits"))),
     )

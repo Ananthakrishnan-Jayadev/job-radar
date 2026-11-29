@@ -69,10 +69,6 @@ class Location:
         return self.country == "CA"
 
     @property
-    def in_ontario(self) -> bool:
-        return self.country == "CA" and self.province == "ON"
-
-    @property
     def remote_canada_wide(self) -> bool:
         """Remote anywhere in Canada: the "Remote (Canada-wide)" filter."""
         return self.in_canada and self.remote and self.province is None

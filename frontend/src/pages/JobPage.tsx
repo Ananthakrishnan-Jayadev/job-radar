@@ -1,20 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import ApplyPanel from "../components/ApplyPanel";
 import DecisionBar, { DECISIONS } from "../components/DecisionBar";
+import { LevelFact, NoDescription } from "../components/JobPreview";
 import StatusSelect from "../components/StatusSelect";
-import {
-  JOB_STATUS_LABEL,
-  LEVEL_LABEL,
-  SIZE_LABEL,
-  SYSTEM_LABEL,
-  WORKPLACE_LABEL,
-  formatDate,
-  formatDateTime,
-  levelSourceText,
-  tidyText,
-} from "../format";
+import { JOB_STATUS_LABEL, SIZE_LABEL, SYSTEM_LABEL, WORKPLACE_LABEL, formatDate, formatDateTime, tidyText } from "../format";
+import { isTyping, useKeys } from "../keys";
 import { lastResults } from "../params";
 import { useLoad } from "../state";
 import type { JobDetail, JobStatus } from "../types";
@@ -27,27 +19,25 @@ export default function JobPage() {
   // to go back to): the jobs list with the search you last had.
   const back = () => (location.key !== "default" ? navigate(-1) : navigate(lastResults()));
   const job = useLoad(() => api.job(id), String(id));
+  const [error, setError] = useState<string | null>(null);
 
   // The same decision keys as the jobs list: S, X, A (again to take it back).
-  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
-  onKey.current = (e: KeyboardEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (e.ctrlKey || e.metaKey || e.altKey || !job.data) return;
-    if (target && (["TEXTAREA", "SELECT"].includes(target.tagName) || (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "checkbox"))) return;
+  useKeys((e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !job.data || isTyping(e.target)) return;
     const decision = DECISIONS.find((d) => d.key === e.key.toLowerCase());
     if (decision) decide(job.data.status === decision.status ? "new" : decision.status);
-  };
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => onKey.current(e);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  });
 
   async function decide(status: JobStatus) {
     if (!job.data) return;
-    const t = await api.patchJob(job.data.id, { status });
-    job.setData((d) => (d ? { ...d, status: t.status, applied_at: t.applied_at } : d));
-    job.reload();
+    setError(null);
+    try {
+      const t = await api.patchJob(job.data.id, { status });
+      job.setData((d) => (d ? { ...d, status: t.status, applied_at: t.applied_at } : d));
+      job.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   if (job.error) return <p className="error" role="alert">{job.error}</p>;
@@ -88,13 +78,7 @@ export default function JobPage() {
               )}
             </dd>
             <dt>Level</dt>
-            <dd>
-              {j.level ? LEVEL_LABEL[j.level] : "Not stated"}
-              {j.min_years !== null && <>, asks for {j.min_years}+ years</>}
-              {j.level && levelSourceText(j.level_source) && (
-                <span className="hint"> ({levelSourceText(j.level_source)})</span>
-              )}
-            </dd>
+            <LevelFact job={j} />
             <dt>Workplace</dt>
             <dd>{WORKPLACE_LABEL[j.workplace]}</dd>
             <dt>Posted</dt>
@@ -127,11 +111,7 @@ export default function JobPage() {
           {j.description ? (
             <div className="description">{tidyText(j.description)}</div>
           ) : (
-            <p className="hint">
-              {j.system === "workday"
-                ? "The full description is fetched on a later scan. Open the posting to read it now."
-                : "This job board doesn't include descriptions. Open the posting to read it."}
-            </p>
+            <NoDescription system={j.system} />
           )}
         </div>
 
@@ -140,6 +120,7 @@ export default function JobPage() {
           <section className="panel">
             <h2>My tracking</h2>
             <DecisionBar status={j.status} showKeys onDecide={decide} />
+            {error && <p className="error" role="alert">{error}</p>}
             <label className="stack">
               Any status
               <StatusSelect
@@ -191,19 +172,27 @@ export default function JobPage() {
 
 function AppliedDate({ job, onSaved }: { job: JobDetail; onSaved: (value: string | null) => void }) {
   const [value, setValue] = useState(job.applied_at ?? "");
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => setValue(job.applied_at ?? ""), [job.applied_at]);
   if (!job.applied_at && !["applied", "interviewing", "offer", "rejected"].includes(job.status)) return null;
 
   async function save(next: string) {
     setValue(next);
-    const result = await api.patchJob(job.id, { applied_at: next || null });
-    onSaved(result.applied_at);
+    setError(null);
+    try {
+      const result = await api.patchJob(job.id, { applied_at: next || null });
+      onSaved(result.applied_at);
+    } catch (err) {
+      setValue(job.applied_at ?? "");
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
     <label className="stack">
       Applied on
       <input type="date" value={value} onChange={(e) => save(e.target.value)} />
+      {error && <span className="error-inline block" role="alert">{error}</span>}
     </label>
   );
 }
@@ -211,14 +200,22 @@ function AppliedDate({ job, onSaved }: { job: JobDetail; onSaved: (value: string
 function Notes({ job, onSaved }: { job: JobDetail; onSaved: (notes: string) => void }) {
   const [text, setText] = useState(job.notes);
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => setText(job.notes), [job.notes]);
   const changed = text !== job.notes;
 
   async function save() {
     setState("saving");
-    const result = await api.patchJob(job.id, { notes: text });
-    onSaved(result.notes);
-    setState("saved");
+    setError(null);
+    try {
+      const result = await api.patchJob(job.id, { notes: text });
+      onSaved(result.notes);
+      setState("saved");
+    } catch (err) {
+      // Back to editable, with the typed text kept, so it can be saved again.
+      setState("idle");
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
@@ -239,6 +236,7 @@ function Notes({ job, onSaved }: { job: JobDetail; onSaved: (notes: string) => v
           Save notes
         </button>
         {state === "saved" && !changed && <span className="hint">Notes saved.</span>}
+        {error && <span className="error-inline" role="alert">{error}</span>}
       </div>
     </div>
   );

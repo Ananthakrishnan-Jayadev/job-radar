@@ -11,7 +11,7 @@ import asyncio
 import json
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import httpx
 
@@ -39,7 +39,6 @@ class RefreshSummary:
     canadian: int = 0
     linked: int = 0  # matched to companies already on the list
     sizes: int = 0  # head counts passed on to those companies
-    details: list[str] = field(default_factory=list)
 
 
 def store_listings(conn: sqlite3.Connection, source: str, listings: list[Listing], seen_at: str | None = None) -> RefreshSummary:

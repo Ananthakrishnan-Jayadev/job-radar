@@ -9,7 +9,7 @@ from ..http import HttpClient
 from ..locations import from_parts
 from ..models import Board, RawJob
 from ._common import (
-    FetchContext, FetchResult, clean_title, dedupe_locations, format_salary, html_to_text, iso_date, join_text,
+    FetchContext, FetchResult, clean_title, dedupe_locations, html_to_text, iso_date, join_text, salary_fields,
 )
 
 API = "https://{slug}.recruitee.com/api/offers/"
@@ -40,9 +40,6 @@ def _job(item: dict, canadian: bool) -> RawJob:
         department=item.get("department"),
         employment_type=item.get("employment_type_code"),
         workplace=kind,
-        salary_text=format_salary(salary.get("min"), salary.get("max"), salary.get("currency"), salary.get("period")),
-        salary_min=salary.get("min"),
-        salary_max=salary.get("max"),
-        currency=salary.get("currency"),
+        **salary_fields(salary.get("min"), salary.get("max"), salary.get("currency"), salary.get("period")),
         description=join_text(html_to_text(item.get("description")), html_to_text(item.get("requirements"))),
     )

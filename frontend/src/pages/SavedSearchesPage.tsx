@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { LEVEL_LABEL, YEARS_LABEL } from "../format";
 import { setStartSearch, startSearch } from "../params";
 import { useLoad } from "../state";
 import type { SavedSearch } from "../types";
@@ -21,18 +22,31 @@ const FILTER_LABEL: Record<string, string> = {
   sort: "sorted by",
   roles: "role",
   all_roles: "all roles",
+  levels: "experience level",
+  years: "years asked",
 };
+
+// Filters whose values read better in words ("entry,mid" → "Entry, Mid").
+const VALUE_LABEL: Record<string, Record<string, string>> = { levels: LEVEL_LABEL, years: YEARS_LABEL };
+
+function describeValue(key: string, value: string): string {
+  const labels = VALUE_LABEL[key];
+  return labels ? value.split(",").map((v) => labels[v.trim()] ?? v.trim()).join(", ") : value;
+}
 
 function describe(search: SavedSearch): string {
   const parts = Object.entries(search.filters)
     .filter(([key]) => key !== "q" && key !== "order" && key !== "new_since")
-    .map(([key, value]) => (value === "1" ? FILTER_LABEL[key] ?? key : `${FILTER_LABEL[key] ?? key}: ${value}`));
+    .map(([key, value]) =>
+      value === "1" ? FILTER_LABEL[key] ?? key : `${FILTER_LABEL[key] ?? key}: ${describeValue(key, value)}`,
+    );
   return parts.length ? parts.join("; ") : "No other filters";
 }
 
 export default function SavedSearchesPage() {
   const searches = useLoad(() => api.savedSearches(), "all");
   const [start, setStart] = useState(startSearch);
+  const [error, setError] = useState<string | null>(null);
 
   function toggleStart(query: string) {
     const next = start === query ? null : query;
@@ -41,14 +55,24 @@ export default function SavedSearchesPage() {
   }
 
   async function toggleSources(search: SavedSearch) {
-    const updated = await api.patchSavedSearch(search.id, { use_for_sources: !search.use_for_sources });
-    searches.setData((list) => list?.map((s) => (s.id === updated.id ? updated : s)));
+    setError(null);
+    try {
+      const updated = await api.patchSavedSearch(search.id, { use_for_sources: !search.use_for_sources });
+      searches.setData((list) => list?.map((s) => (s.id === updated.id ? updated : s)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function remove(search: SavedSearch) {
     if (!window.confirm(`Delete the saved search "${search.name}"?`)) return;
-    await api.deleteSavedSearch(search.id);
-    searches.setData((list) => list?.filter((s) => s.id !== search.id));
+    setError(null);
+    try {
+      await api.deleteSavedSearch(search.id);
+      searches.setData((list) => list?.filter((s) => s.id !== search.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
@@ -61,6 +85,7 @@ export default function SavedSearchesPage() {
         too many jobs to read in full.
       </p>
       {searches.error && <p className="error" role="alert">{searches.error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       {searches.data && searches.data.length === 0 && (
         <p className="empty">
           No saved searches yet. Search for something on the <Link to="/">jobs list</Link>, then choose Save search.

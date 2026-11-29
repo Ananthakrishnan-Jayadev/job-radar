@@ -12,6 +12,13 @@ def make_job(external_id="1", title="Machine Learning Engineer", **kw):
     return RawJob(external_id=external_id, title=title, **kw)
 
 
+def fts(conn, query):
+    """Titles the full-text index matches, best first (checks the FTS triggers)."""
+    return [r[0] for r in conn.execute(
+        "SELECT j.title FROM jobs_fts f JOIN jobs j ON j.id = f.rowid WHERE jobs_fts MATCH ? ORDER BY f.rank",
+        (query,))]
+
+
 @pytest.fixture
 def board(conn):
     company_id = db.upsert_company(conn, "Cohere", canadian=True)
@@ -51,9 +58,9 @@ def test_upgrade_from_version_2_keeps_data(tmp_path):
     assert row["hq_country"] is None
     # Triggers still work after the rebuild: new jobs are searchable, renames follow.
     db.upsert_job(conn, 1, RawJob("b", "Data Analyst", "u2"))
-    assert [r["title"] for r in db.search_jobs(conn, "cohere")] == ["ML Engineer", "Data Analyst"]
+    assert fts(conn, "cohere") == ["ML Engineer", "Data Analyst"]
     conn.execute("UPDATE companies SET name = 'Cohere AI' WHERE id = 1")
-    assert len(db.search_jobs(conn, '"cohere ai"')) == 2
+    assert len(fts(conn, '"cohere ai"')) == 2
     conn.execute("UPDATE companies SET size_source = 'imported' WHERE id = 1")
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
@@ -131,36 +138,25 @@ def test_job_locations_replaced(conn, board):
 def test_fts_finds_title_company_and_description(conn, board):
     db.upsert_job(conn, board, make_job("1", "Machine Learning Engineer", description="PyTorch and LLMs"))
     db.upsert_job(conn, board, make_job("2", "Data Analyst", description="SQL, dbt and Looker"))
-    assert [r["title"] for r in db.search_jobs(conn, '"machine learning"')] == ["Machine Learning Engineer"]
-    assert [r["title"] for r in db.search_jobs(conn, "dbt")] == ["Data Analyst"]
-    assert {r["title"] for r in db.search_jobs(conn, "cohere")} == {"Machine Learning Engineer", "Data Analyst"}
-    assert [r["title"] for r in db.search_jobs(conn, "analy*")] == ["Data Analyst"]
-    assert len(db.search_jobs(conn, "engineer OR analyst")) == 2
+    assert fts(conn, '"machine learning"') == ["Machine Learning Engineer"]
+    assert fts(conn, "dbt") == ["Data Analyst"]
+    assert set(fts(conn, "cohere")) == {"Machine Learning Engineer", "Data Analyst"}
+    assert fts(conn, "analy*") == ["Data Analyst"]
+    assert len(fts(conn, "engineer OR analyst")) == 2
 
 
 def test_fts_ignores_accents(conn, board):
     db.upsert_job(conn, board, make_job("3", "Ingénieur IA Appliquée"))
-    assert [r["title"] for r in db.search_jobs(conn, "ingenieur")] == ["Ingénieur IA Appliquée"]
+    assert fts(conn, "ingenieur") == ["Ingénieur IA Appliquée"]
 
 
 def test_fts_follows_title_update_and_company_rename(conn, board):
     db.upsert_job(conn, board, make_job("1", "Data Analyst"))
     db.upsert_job(conn, board, make_job("1", "Data Scientist"))
-    assert db.search_jobs(conn, "analyst") == []
-    assert len(db.search_jobs(conn, "scientist")) == 1
+    assert fts(conn, "analyst") == []
+    assert len(fts(conn, "scientist")) == 1
     conn.execute("UPDATE companies SET name = 'Cohere AI'")
-    assert len(db.search_jobs(conn, '"cohere ai"')) == 1
-
-
-def test_list_companies_summarizes_boards(conn):
-    company_id = db.upsert_company(conn, "D2L", canadian=True)
-    db.upsert_board(conn, company_id, "greenhouse", "d2l")
-    db.upsert_board(conn, company_id, "lever", "d2l", confirmed=False)
-    db.upsert_company(conn, "Alone")
-    rows = {r["name"]: r for r in db.list_companies(conn)}
-    assert rows["D2L"]["board_count"] == 2
-    assert "lever:d2l (unconfirmed)" in rows["D2L"]["boards"]
-    assert rows["Alone"]["board_count"] == 0
+    assert len(fts(conn, '"cohere ai"')) == 1
 
 
 def test_settings_roundtrip(conn):

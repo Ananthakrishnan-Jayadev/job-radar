@@ -28,7 +28,7 @@ def test_remove_archives_then_deletes(conn, tmp_path):
     assert names == ["Keep"]
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
     # Search no longer finds the removed jobs.
-    assert db.search_jobs(conn, "Acme") == []
+    assert conn.execute("SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ?", ("Acme",)).fetchall() == []
 
     archive = tmp_path / "data" / result["archive"]
     assert archive.name.startswith("removed-companies-")

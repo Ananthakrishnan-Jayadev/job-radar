@@ -203,7 +203,6 @@ class ImportSummary:
     updated: int = 0
     with_link: int = 0
     with_size: int = 0
-    names: list[str] = field(default_factory=list)
 
 
 def import_companies(conn: sqlite3.Connection, companies: list[ImportedCompany], *, source: str,
@@ -217,7 +216,6 @@ def import_companies(conn: sqlite3.Connection, companies: list[ImportedCompany],
             company_id = db.upsert_company(conn, item.name, canadian=canadian)
             existing[norm_name(item.name)] = company_id
             summary.added += 1
-            summary.names.append(item.name)
         else:
             summary.updated += 1
         note = f"From {source}" + (f": {' / '.join(item.groups)}" if item.groups else "")

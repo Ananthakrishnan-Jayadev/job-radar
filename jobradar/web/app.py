@@ -10,6 +10,7 @@ import asyncio
 import json
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -278,7 +279,8 @@ def job_filter(request: Request, max_age_days: int = 0) -> queries.JobFilter:
 def create_app(settings: Settings, db_path: Path | None = None,
                transport: httpx.AsyncBaseTransport | None = None, apply_filler=None) -> FastAPI:
     db_path = db_path or settings.database
-    db.connect(db_path).close()  # create / migrate before the first request
+    with closing(db.connect(db_path)) as c:  # create / migrate before the first request
+        sync_roles(c, settings.root)
     runner = ScanRunner(settings, db_path, transport=transport)
     tasks = TaskRunner()
     applier = ApplyRunner(db_path, filler=apply_filler)
@@ -294,23 +296,16 @@ def create_app(settings: Settings, db_path: Path | None = None,
         return asyncio.run(go())
 
     def get_conn() -> Iterator[sqlite3.Connection]:
-        conn = db.connect(db_path)
-        try:
+        with closing(db.connect(db_path)) as conn:
             yield conn
-        finally:
-            conn.close()
 
     def roles_conn() -> Iterator[sqlite3.Connection]:
         """A connection with role categories up to date (roles.toml may have changed)."""
-        conn = db.connect(db_path)
-        try:
+        with closing(db.connect(db_path)) as conn:
             sync_roles(conn, settings.root)
             yield conn
-        finally:
-            conn.close()
 
     RolesConn = Depends(roles_conn)
-    sync_roles(db.connect(db_path), settings.root)
 
     Conn = Depends(get_conn)
 
@@ -574,11 +569,8 @@ def create_app(settings: Settings, db_path: Path | None = None,
             return {"result": "; ".join(summary.details) or "No size found on Wikidata."}
 
         def work(progress) -> str:
-            own = db.connect(db_path)
-            try:
+            with closing(db.connect(db_path)) as own:
                 s = enrich.run_enrich(own, settings, transport=transport, progress=progress)
-            finally:
-                own.close()
             return (f"Looked up {s.looked_up} companies: {s.from_wikidata} sizes from Wikidata, "
                     f"{s.suggested} suggestions to check, {s.estimated} estimated.")
 
@@ -591,11 +583,8 @@ def create_app(settings: Settings, db_path: Path | None = None,
         from ..detect import find_missing_boards
 
         def work(progress) -> str:
-            own = db.connect(db_path)
-            try:
+            with closing(db.connect(db_path)) as own:
                 s = asyncio.run(find_missing_boards(own, settings, transport=transport, progress=progress))
-            finally:
-                own.close()
             return (f"Checked {s.checked} companies without a job board: found {s.found}"
                     f" ({s.unconfirmed} guessed from the name; confirm those on each company's page).")
 
@@ -608,11 +597,8 @@ def create_app(settings: Settings, db_path: Path | None = None,
     @app.post("/api/levels/ask", status_code=202)
     def start_ask_levels():
         def work(progress) -> str:
-            own = db.connect(db_path)
-            try:
+            with closing(db.connect(db_path)) as own:
                 s = levels.run_ask(own, settings, transport=transport, progress=progress)
-            finally:
-                own.close()
             text = (f"Asked {s.model} about {s.asked} jobs: {s.levels_found} levels and "
                     f"{s.years_found} years of experience found")
             if s.failed:
@@ -680,9 +666,8 @@ def create_app(settings: Settings, db_path: Path | None = None,
             "AND detected_system IS NULL AND detect_note IS NULL AND gone_at IS NULL")]
 
         def work(progress) -> str:
-            own = db.connect(db_path)
             found = 0
-            try:
+            with closing(db.connect(db_path)) as own:
                 for i, row in enumerate(todo, start=1):
                     hits = detect(row["name"], row["jobs_url"], True)
                     best = hits[0] if hits else None
@@ -691,8 +676,6 @@ def create_app(settings: Settings, db_path: Path | None = None,
                                             best.slug_or_url if best else None,
                                             best.note if best else "No job board found; add one by hand.")
                     progress(i, len(todo))
-            finally:
-                own.close()
             return f"Found job boards for {found} of {len(todo)} companies."
 
         if not tasks.start("boards", work):

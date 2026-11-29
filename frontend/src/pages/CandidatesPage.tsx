@@ -14,7 +14,7 @@ const TABS = [
 ];
 
 export default function CandidatesPage() {
-  const { dataVersion, task, watchTask } = useApp();
+  const { dataVersion, task, runTask } = useApp();
   const [params, setParams] = useSearchParams();
   const decision = params.get("decision") ?? "pending";
   const list = useLoad(() => api.candidates(params), `${params}|${dataVersion}`);
@@ -40,14 +40,7 @@ export default function CandidatesPage() {
     }
   }
 
-  async function findAll() {
-    setError(null);
-    try {
-      watchTask(await api.detectAllCandidates());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
+  const findAll = () => runTask(api.detectAllCandidates, setError);
 
   const items = list.data?.items ?? [];
   const missingBoards = items.filter((c) => !c.detected_system && !c.detect_note && !c.gone_at).length;

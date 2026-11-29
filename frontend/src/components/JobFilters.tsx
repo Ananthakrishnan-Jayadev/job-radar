@@ -205,17 +205,10 @@ export default function JobFilters({ meta, params, setParams, provinceCounts, pr
 
 /** Experience level chips, and asking the AI model about jobs the rules couldn't place. */
 function LevelFilter({ meta, params, setParams }: Pick<Props, "meta" | "params" | "setParams">) {
-  const { task, watchTask } = useApp();
+  const { task, runTask } = useApp();
   const [error, setError] = useState<string | null>(null);
 
-  async function ask() {
-    setError(null);
-    try {
-      watchTask(await api.askLevels());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
+  const ask = () => runTask(api.askLevels, setError);
 
   return (
     <fieldset className="field">

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { writeStore } from "./store";
 
 export type Theme = "dim" | "dark";
 
@@ -16,11 +17,7 @@ export function useTheme(): [Theme, () => void] {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem(KEY, theme);
-    } catch {
-      // Private windows can refuse storage; the theme still applies for this visit.
-    }
+    writeStore(KEY, theme); // a refused write still applies the theme for this visit
   }, [theme]);
 
   const toggle = useCallback(() => {

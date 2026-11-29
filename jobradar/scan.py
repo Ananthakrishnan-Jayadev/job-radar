@@ -113,7 +113,7 @@ def source_terms(conn: sqlite3.Connection, settings: Settings) -> list[str]:
 
 
 # A job you've touched: kept and updated however old it is.
-TRACKED = "(status != 'new' OR notes != '' OR applied_at IS NOT NULL)"
+TRACKED = db.tracked()
 
 
 def age_cutoff(settings: Settings, today=None) -> str | None:

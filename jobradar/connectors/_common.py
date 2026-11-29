@@ -175,6 +175,12 @@ def format_salary(low, high, currency: str | None, interval: str | None = None) 
     return text
 
 
+def salary_fields(low, high, currency: str | None, interval: str | None = None) -> dict:
+    """RawJob's salary_text / salary_min / salary_max / currency from a range."""
+    return {"salary_text": format_salary(low, high, currency, interval),
+            "salary_min": low, "salary_max": high, "currency": currency}
+
+
 def workplace(value: str | None, remote: bool | None = None) -> str:
     """One of remote / hybrid / onsite / unknown from a source's wording."""
     key = (value or "").lower().replace("-", "").replace("_", "").replace(" ", "")

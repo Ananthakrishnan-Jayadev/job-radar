@@ -207,6 +207,14 @@ function CompanySize({
       setLooking(false);
     }
   }
+  async function acceptSize() {
+    setLookup(null);
+    try {
+      onUpdated(await api.acceptSize(company.id));
+    } catch (err) {
+      setLookup(err instanceof Error ? err.message : String(err));
+    }
+  }
   useEffect(() => setValue(company.employee_count?.toString() ?? ""), [company.employee_count]);
   const parsed = value.trim() === "" ? null : Number(value.replace(/[,\s]/g, ""));
   const valid = parsed === null || (Number.isInteger(parsed) && parsed >= 0);
@@ -238,7 +246,7 @@ function CompanySize({
           )}
           {suggestion.description && ` (${suggestion.description})`} with {formatCount(suggestion.employees)} employees
           {suggestion.as_of && ` in ${suggestion.as_of}`}.{" "}
-          <button type="button" className="link" onClick={async () => onUpdated(await api.acceptSize(company.id))}>
+          <button type="button" className="link" onClick={acceptSize}>
             Use this size
           </button>
         </div>

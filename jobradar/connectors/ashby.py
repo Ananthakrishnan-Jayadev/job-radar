@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..http import HttpClient
 from ..locations import from_parts
 from ..models import Board, RawJob
-from ._common import FetchContext, FetchResult, clean_title, dedupe_locations, format_salary, iso_date, workplace
+from ._common import FetchContext, FetchResult, clean_title, dedupe_locations, iso_date, salary_fields, workplace
 
 API = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
 
@@ -41,9 +41,9 @@ def _job(item: dict, canadian: bool) -> RawJob:
     salary = next(
         (c for c in comp.get("summaryComponents") or [] if c.get("compensationType") == "Salary"), {}
     )
-    salary_text = comp.get("scrapeableCompensationSalarySummary") or format_salary(
-        salary.get("minValue"), salary.get("maxValue"), salary.get("currencyCode"), salary.get("interval")
-    )
+    pay = salary_fields(salary.get("minValue"), salary.get("maxValue"), salary.get("currencyCode"),
+                        salary.get("interval"))
+    pay["salary_text"] = comp.get("scrapeableCompensationSalarySummary") or pay["salary_text"]
     return RawJob(
         external_id=item["id"],
         title=clean_title(item.get("title")),
@@ -53,9 +53,6 @@ def _job(item: dict, canadian: bool) -> RawJob:
         department=item.get("department") or item.get("team"),
         employment_type=item.get("employmentType"),
         workplace=workplace(item.get("workplaceType"), remote),
-        salary_text=salary_text,
-        salary_min=salary.get("minValue"),
-        salary_max=salary.get("maxValue"),
-        currency=salary.get("currencyCode"),
+        **pay,
         description=item.get("descriptionPlain"),
     )

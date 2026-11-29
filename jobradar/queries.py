@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
+from . import db
 from .levels import LEVELS, NO_YEARS, UNKNOWN_LEVEL, YEAR_BANDS
 from .models import SIZE_BANDS, UNKNOWN_SIZE, Location
 
@@ -87,14 +88,7 @@ def _where(f: JobFilter) -> tuple[list[str], list, bool]:
                          "AND COALESCE(l.country, 'CA') = 'CA')")
         where.append(f"EXISTS (SELECT 1 FROM job_locations l WHERE l.job_id = j.id AND ({' OR '.join(place)}))")
     if f.size_bands:
-        bands = []
-        for label, low, high in SIZE_BANDS:
-            if label in f.size_bands:
-                bands.append("(c.employee_count BETWEEN ? AND ?)" if high is not None else "(c.employee_count >= ?)")
-                params += [low, high] if high is not None else [low]
-        if UNKNOWN_SIZE in f.size_bands:
-            bands.append("c.employee_count IS NULL")
-        where.append(f"({' OR '.join(bands) or '0'})")
+        where.append(_size_sql(f.size_bands, params))
     for column, values in (("c.id", f.company_ids), ("j.status", f.statuses), ("c.status", f.company_statuses),
                            ("b.system", f.systems), ("j.workplace", f.workplaces)):
         if values:
@@ -108,8 +102,7 @@ def _where(f: JobFilter) -> tuple[list[str], list, bool]:
         where.append(f"{SORTS['posted']} >= date('now', ?)")
         params.append(f"-{int(f.posted_within_days)} days")
     if f.max_age_days > 0 and f.posted_before_days is None:
-        where.append(f"({SORTS['posted']} >= date('now', ?) OR j.status != 'new' OR j.notes != '' "
-                     "OR j.applied_at IS NOT NULL)")
+        where.append(f"({SORTS['posted']} >= date('now', ?) OR {db.tracked('j.')})")
         params.append(f"-{int(f.max_age_days)} days")
     if f.posted_before_days is not None:
         where.append(f"{SORTS['posted']} < date('now', ?)")
@@ -147,6 +140,18 @@ def _where(f: JobFilter) -> tuple[list[str], list, bool]:
 
 def _marks(values) -> str:
     return ", ".join("?" * len(values))
+
+
+def _size_sql(size_bands: list[str], params: list) -> str:
+    """SQL matching companies in any of these size bands; appends its parameters."""
+    bands = []
+    for label, low, high in SIZE_BANDS:
+        if label in size_bands:
+            bands.append("(c.employee_count BETWEEN ? AND ?)" if high is not None else "(c.employee_count >= ?)")
+            params += [low, high] if high is not None else [low]
+    if UNKNOWN_SIZE in size_bands:
+        bands.append("c.employee_count IS NULL")
+    return f"({' OR '.join(bands) or '0'})"
 
 
 _JOB_COLUMNS = """
@@ -371,14 +376,7 @@ def list_companies(
         where.append(f"c.status IN ({_marks(statuses)})")
         params += statuses
     if size_bands:
-        bands = []
-        for label, low, high in SIZE_BANDS:
-            if label in size_bands:
-                bands.append("(c.employee_count BETWEEN ? AND ?)" if high is not None else "(c.employee_count >= ?)")
-                params += [low, high] if high is not None else [low]
-        if UNKNOWN_SIZE in size_bands:
-            bands.append("c.employee_count IS NULL")
-        where.append(f"({' OR '.join(bands) or '0'})")
+        where.append(_size_sql(size_bands, params))
     if company_id is not None:
         where.append("c.id = ?")
         params.append(company_id)

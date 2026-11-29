@@ -14,8 +14,10 @@ import Pagination from "../components/Pagination";
 import { JOB_STATUS_LABEL, LEVEL_LABEL, SIZE_LABEL, formatDate, groupPlaces, levelSourceText, shortLocation } from "../format";
 import { Highlight, searchPattern } from "../highlight";
 import { normalizeParams } from "../jobFilters";
+import { isTyping, useKeys } from "../keys";
 import { rememberResults, savedFilters, startSearch, withParam } from "../params";
 import { useApp, useLoad } from "../state";
+import { readStore, readStoreJSON, writeStore } from "../store";
 import type { JobStatus, JobSummary } from "../types";
 
 const SORTS = [
@@ -31,20 +33,10 @@ const UNDO_MS = 8000;
 
 /** Whether the filter column is hidden, remembered in this browser. */
 function useFiltersHidden(): [boolean, () => void] {
-  const [hidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem(FILTERS_HIDDEN) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [hidden, setHidden] = useState(() => readStore(FILTERS_HIDDEN) === "1");
   function toggle() {
     setHidden((was) => {
-      try {
-        localStorage.setItem(FILTERS_HIDDEN, was ? "0" : "1");
-      } catch {
-        // Storage refused (private window): it still toggles for this visit.
-      }
+      writeStore(FILTERS_HIDDEN, was ? "0" : "1"); // refused: it still toggles for this visit
       return !was;
     });
   }
@@ -80,39 +72,21 @@ type Notice = { text: string; before?: Before[]; counted?: number; error?: boole
 const SESSION_KEY = "jobradar-decided";
 
 function readDecided(): number {
-  try {
-    return Number(sessionStorage.getItem(SESSION_KEY)) || 0;
-  } catch {
-    return 0;
-  }
+  return Number(readStore(SESSION_KEY, "session")) || 0;
 }
 
 // The row you were on, per search, so coming back from a job's page lands on it.
 const SPOT_KEY = "jobradar-spot";
 
 function readSpot(search: string): number | null {
-  try {
-    const spot = JSON.parse(sessionStorage.getItem(SPOT_KEY) ?? "null");
-    return spot && spot.search === search && typeof spot.id === "number" ? spot.id : null;
-  } catch {
-    return null;
-  }
+  const spot = readStoreJSON(SPOT_KEY, "session") as { search?: unknown; id?: unknown } | null;
+  return spot && spot.search === search && typeof spot.id === "number" ? spot.id : null;
 }
 
 function saveSpot(search: string, id: number | null) {
-  try {
-    if (id !== null) sessionStorage.setItem(SPOT_KEY, JSON.stringify({ search, id }));
-  } catch {
-    // Storage refused: you start at the top instead.
-  }
+  // Storage refused: you start at the top instead.
+  if (id !== null) writeStore(SPOT_KEY, JSON.stringify({ search, id }), "session");
 }
-
-// Typing in a box keeps its keys; a tick box or button doesn't take letters.
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  ((target instanceof HTMLInputElement && !["checkbox", "radio"].includes(target.type)) ||
-    ["TEXTAREA", "SELECT"].includes(target.tagName) ||
-    target.isContentEditable);
 
 export default function JobsPage() {
   const { meta, previousVisit, dataVersion } = useApp();
@@ -146,11 +120,7 @@ export default function JobsPage() {
   function countDecided(change: number) {
     setDecided((n) => {
       const next = Math.max(0, n + change);
-      try {
-        sessionStorage.setItem(SESSION_KEY, String(next));
-      } catch {
-        // Storage refused: the count still shows for this page.
-      }
+      writeStore(SESSION_KEY, String(next), "session"); // refused: the count still shows for this page
       return next;
     });
   }
@@ -306,10 +276,8 @@ export default function JobsPage() {
     }
   }
 
-  // Keys, for working through a list without the mouse. The latest handler
-  // is kept in a ref so the listener never sees stale results.
-  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
-  onKey.current = (e: KeyboardEvent) => {
+  // Keys, for working through a list without the mouse.
+  useKeys((e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || isTyping(e.target)) return;
     // The key list: "?" opens and closes it; while it's open, Esc closes it and other keys wait.
     if (e.key === "?") {
@@ -348,12 +316,7 @@ export default function JobsPage() {
         decide([selected.id], next, next !== "new");
       }
     }
-  };
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => onKey.current(e);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  });
 
   function sortBy(value: string) {
     let next = withParam(params, "sort", value || null);

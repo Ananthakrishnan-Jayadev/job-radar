@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from jobradar import cli
+from jobradar import cli, db
 from jobradar.config import load_settings
 from jobradar.models import size_band
 from jobradar.seed import SeedError, apply_seed, load_seed_file
@@ -114,6 +114,21 @@ def test_cli_seed_missing_file(tmp_path, capsys):
     code = cli.main(["--db", str(tmp_path / "x.db"), "seed", "--file", str(tmp_path / "nope.toml")])
     assert code == 1
     assert "Could not read" in capsys.readouterr().err
+
+
+def test_cli_companies_summarizes_boards(tmp_path, capsys):
+    db_path = tmp_path / "cli.db"
+    conn = db.connect(db_path)
+    company_id = db.upsert_company(conn, "D2L", canadian=True)
+    db.upsert_board(conn, company_id, "greenhouse", "d2l")
+    db.upsert_board(conn, company_id, "lever", "d2l", confirmed=False)
+    db.upsert_board(conn, company_id, "ashby", "d2l", enabled=False)
+    db.upsert_company(conn, "Alone")
+    conn.close()
+    assert cli.main(["--db", str(db_path), "companies"]) == 0
+    out = capsys.readouterr().out
+    assert "ashby:d2l (disabled), greenhouse:d2l, lever:d2l (unconfirmed)" in out
+    assert [l for l in out.splitlines() if l.startswith("Alone")][0].endswith(" -")
 
 
 def test_cli_companies_empty(tmp_path, capsys):

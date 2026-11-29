@@ -11,8 +11,6 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
 :root,
 [data-theme="dim"] {
   --bg: #e5ebe6;
@@ -28,7 +26,6 @@
   --spruce: #186b3c;
   --amber: #8a5100;
   --amber-soft: #f0e2c0;
-  --amber-ink: #2a1d06;
   --danger: #b8372a;
   --warn-bg: #eee3c3;
   --shadow: 0 1px 2px rgb(16 36 28 / 0.06), 0 4px 14px -6px rgb(16 36 28 / 0.14);
@@ -78,7 +75,6 @@
   --spruce: #3fbf73;
   --amber: #f0a431;
   --amber-soft: #3a2f1a;
-  --amber-ink: #1c1405;
   --danger: #ff7a6a;
   --warn-bg: #3a321c;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px -8px rgb(0 0 0 / 0.55);
@@ -108,22 +104,9 @@
   color-scheme: dark;
 }
 
-/* The same colours as Tailwind utilities: bg-surface, text-muted, border-line... */
+/* The same colours as Tailwind utilities (only border-line is used). */
 @theme inline {
-  --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-raised: var(--raised);
-  --color-sunken: var(--sunken);
-  --color-ink: var(--ink);
-  --color-muted: var(--muted);
   --color-line: var(--line);
-  --color-lake: var(--lake);
-  --color-lake-ink: var(--lake-ink);
-  --color-lake-soft: var(--lake-soft);
-  --color-spruce: var(--spruce);
-  --color-amber: var(--amber);
-  --color-amber-soft: var(--amber-soft);
-  --color-danger: var(--danger);
   --font-sans: "Albert Sans Variable", "Albert Sans", "Segoe UI", system-ui, sans-serif;
   --animate-sweep: sweep 2.4s linear infinite;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
@@ -652,7 +635,7 @@ main {
 }
 
 .filters-toggle {
-  padding: 0.4rem;
+  padding: 0.35rem 0.6rem;
   color: var(--muted);
 }
 
@@ -691,10 +674,6 @@ main {
 
 .active-filter:hover svg {
   opacity: 1;
-}
-
-.clear-all {
-  align-self: flex-start;
 }
 
 /* The province map: the one loud thing on the page. */
@@ -799,10 +778,6 @@ main {
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1rem;
-}
-
-.results-head h1 {
-  margin-right: auto;
 }
 
 .sort {
@@ -1154,10 +1129,6 @@ table.companies td {
 /* While a new search loads, the board dims so the old rows read as old. */
 .results[aria-busy="true"] .job-list {
   opacity: 0.55;
-}
-
-.job-list {
-  transition: opacity 0.15s ease;
 }
 
 /* Removing companies: tick boxes, the bulk bar, and one confirm panel. */
@@ -1796,10 +1767,6 @@ td.actions button + button {
   outline: none;
 }
 
-.filters-toggle {
-  padding: 0.35rem 0.6rem;
-}
-
 /* --- the board: the Jobs page ------------------------------------------ */
 
 /* Its panels run edge to edge under the top bar: filters, the board, and the
@@ -1840,6 +1807,7 @@ main.board-main {
 
 /* The count is the board's display line; everything else is small. */
 .results-head h1 {
+  margin-right: auto;
   font-size: 2.75rem;
   line-height: 0.95;
   font-weight: 800;
@@ -1887,6 +1855,7 @@ main.board-main {
 }
 
 .job-list {
+  transition: opacity 0.15s ease;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1911,9 +1880,7 @@ main.board-main {
 }
 
 [data-theme="dim"] .board-head,
-:root:not([data-theme]) .board-head,
-[data-theme="dim"] th,
-:root:not([data-theme]) th {
+[data-theme="dim"] th {
   border-bottom-color: #10241c;
   color: #b7cbbf;
 }
@@ -1964,10 +1931,7 @@ main.board-main {
   justify-content: center;
   align-self: stretch;
   margin-block: -0.45rem;
-}
-
-/* The board cursor: one mint cell that slides to the row you move to. */
-.cell-mark {
+  /* The board cursor: one mint cell that slides to the row you move to. */
   position: relative;
 }
 
@@ -2088,18 +2052,13 @@ mark {
   color: inherit;
 }
 
-[data-theme="dim"] mark,
-:root:not([data-theme]) mark {
+[data-theme="dim"] mark {
   background: color-mix(in srgb, var(--signal) 70%, var(--surface));
 }
 
 /* "Toronto, ON +7 places": the place shortens, the count always shows. */
-.cell-place,
-.row-meta .inline-place {
-  min-width: 0;
-}
-
 .cell-place {
+  min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 0.35rem;

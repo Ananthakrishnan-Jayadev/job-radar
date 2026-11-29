@@ -102,13 +102,7 @@ export default function JobPreview({ job, pattern, busy, onDecide }: Props) {
         </div>
         <div>
           <dt>Level</dt>
-          <dd>
-            {job.level ? LEVEL_LABEL[job.level] : "Not stated"}
-            {job.min_years !== null && <>, asks for {job.min_years}+ years</>}
-            {job.level && levelSourceText(job.level_source) && (
-              <span className="hint"> ({levelSourceText(job.level_source)})</span>
-            )}
-          </dd>
+          <LevelFact job={job} />
         </div>
         <div>
           <dt>Workplace</dt>
@@ -158,12 +152,32 @@ export default function JobPreview({ job, pattern, busy, onDecide }: Props) {
             <Highlight text={tidyText(d.description)} pattern={pattern} />
           </div>
         ) : (
-          <p className="hint">
-            {d.system === "workday"
-              ? "The full description is fetched on a later scan. Open the posting to read it now."
-              : "This job board doesn't include descriptions. Open the posting to read it."}
-          </p>
+          <NoDescription system={d.system} />
         ))}
     </motion.article>
+  );
+}
+
+/** The level, the years asked and where the level came from. */
+export function LevelFact({ job }: { job: Pick<JobSummary, "level" | "min_years" | "level_source"> }) {
+  return (
+    <dd>
+      {job.level ? LEVEL_LABEL[job.level] : "Not stated"}
+      {job.min_years !== null && <>, asks for {job.min_years}+ years</>}
+      {job.level && levelSourceText(job.level_source) && (
+        <span className="hint"> ({levelSourceText(job.level_source)})</span>
+      )}
+    </dd>
+  );
+}
+
+/** Why a job has no description, and where to read it. */
+export function NoDescription({ system }: { system: string }) {
+  return (
+    <p className="hint">
+      {system === "workday"
+        ? "The full description is fetched on a later scan. Open the posting to read it now."
+        : "This job board doesn't include descriptions. Open the posting to read it."}
+    </p>
   );
 }

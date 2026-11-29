@@ -7,6 +7,7 @@ across threads); the API reads progress from `state()`.
 from __future__ import annotations
 
 import threading
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,11 +52,8 @@ class ScanRunner:
         with self._lock:
             if self._state.running:
                 return False
-            conn = db.connect(self.db_path)
-            try:
+            with closing(db.connect(self.db_path)) as conn:
                 total = len(load_boards(conn, company))
-            finally:
-                conn.close()
             self._state = ScanState(running=True, company=company, started_at=db.now(), boards_total=total)
             self._thread = threading.Thread(target=self._run, args=(company,), daemon=True, name="jobradar-scan")
             self._thread.start()

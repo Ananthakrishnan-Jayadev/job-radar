@@ -4,6 +4,7 @@
 
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { readStoreJSON, writeStore } from "../store";
 
 export type Dir = "asc" | "desc";
 export type Sort<K extends string> = { key: K; dir: Dir };
@@ -11,12 +12,9 @@ export type Sort<K extends string> = { key: K; dir: Dir };
 /** The current sort, saved under *storageKey*; falls back to *initial*. */
 export function useSort<K extends string>(storageKey: string, initial: Sort<K>, keys: readonly K[]) {
   const [sort, setSort] = useState<Sort<K>>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-      if (saved && keys.includes(saved.key) && (saved.dir === "asc" || saved.dir === "desc")) return saved;
-    } catch {
-      // Unreadable or refused storage: start from the default.
-    }
+    // Unreadable or refused storage gives null: start from the default.
+    const saved = readStoreJSON(storageKey) as Sort<K> | null;
+    if (saved && keys.includes(saved.key) && (saved.dir === "asc" || saved.dir === "desc")) return saved;
     return initial;
   });
 
@@ -24,11 +22,7 @@ export function useSort<K extends string>(storageKey: string, initial: Sort<K>, 
   function sortBy(key: K, first: Dir) {
     const next: Sort<K> = sort.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: first };
     setSort(next);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      // Storage refused: it still sorts for this visit.
-    }
+    writeStore(storageKey, JSON.stringify(next)); // refused: it still sorts for this visit
   }
   return [sort, sortBy] as const;
 }

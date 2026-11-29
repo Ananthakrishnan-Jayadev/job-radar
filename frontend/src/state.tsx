@@ -16,7 +16,8 @@ interface AppState {
   scanError: string | null;
   /** The running background chore (filling sizes, finding boards), polled while it runs. */
   task: TaskState | null;
-  watchTask: (state: TaskState) => void;
+  /** Start a background chore and watch it; a refusal goes to *setError* (cleared first). */
+  runTask: (start: () => Promise<TaskState>, setError: (error: string | null) => void) => Promise<void>;
   /** What the last scan found, until dismissed: jobs on your list and every new posting. */
   scanDone: ScanDone | null;
   dismissScanDone: () => void;
@@ -114,6 +115,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const runTask = useCallback(
+    async (start: () => Promise<TaskState>, setError: (error: string | null) => void) => {
+      setError(null);
+      try {
+        setTask(await start());
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [],
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -124,7 +137,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         startScan,
         scanError,
         task,
-        watchTask: setTask,
+        runTask,
         scanDone,
         dismissScanDone: () => setScanDone(null),
         refresh: () => setDataVersion((v) => v + 1),

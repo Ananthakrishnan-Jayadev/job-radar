@@ -46,9 +46,14 @@ def cmd_seed(args) -> int:
     return 0
 
 
+def _boards_text(boards: list[dict]) -> str:
+    return ", ".join(f"{b['system']}:{b['slug_or_url']}" + ("" if b["confirmed"] else " (unconfirmed)")
+                     + ("" if b["enabled"] else " (disabled)") for b in boards)
+
+
 def cmd_companies(args) -> int:
     conn, _ = _open_db(args)
-    rows = db.list_companies(conn)
+    rows = queries.list_companies(conn)
     if not rows:
         print("No companies yet. Run `jobradar seed`.")
         return 0
@@ -56,7 +61,7 @@ def cmd_companies(args) -> int:
     print(f"{'Company':<{width}}  CA   Size       Status    Boards")
     for r in rows:
         print(f"{r['name']:<{width}}  {'yes' if r['canadian'] else 'no ':<3}  "
-              f"{size_band(r['employee_count']):<9}  {r['status']:<8}  {r['boards'] or '-'}")
+              f"{size_band(r['employee_count']):<9}  {r['status']:<8}  {_boards_text(r['boards']) or '-'}")
     print(f"\n{len(rows)} companies.")
     return 0
 

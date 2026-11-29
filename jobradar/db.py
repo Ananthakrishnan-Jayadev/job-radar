@@ -431,24 +431,12 @@ def upsert_board(
     return row["id"]
 
 
-def list_companies(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Companies with their boards summarized, sorted by name."""
-    return conn.execute(
-        """
-        SELECT c.*,
-               COUNT(b.id) AS board_count,
-               GROUP_CONCAT(b.system || ':' || b.slug_or_url
-                            || CASE WHEN b.confirmed THEN '' ELSE ' (unconfirmed)' END
-                            || CASE WHEN b.enabled THEN '' ELSE ' (disabled)' END, ', ') AS boards,
-               SUM(b.total_open) AS total_open
-        FROM companies c LEFT JOIN boards b ON b.company_id = c.id
-        GROUP BY c.id
-        ORDER BY c.name COLLATE NOCASE
-        """
-    ).fetchall()
-
-
 # --- jobs --------------------------------------------------------------------------
+
+def tracked(alias: str = "") -> str:
+    """SQL for a job you've touched (status, notes or applied date), e.g. tracked("j.")."""
+    return f"({alias}status != 'new' OR {alias}notes != '' OR {alias}applied_at IS NOT NULL)"
+
 
 def upsert_job(
     conn: sqlite3.Connection, board_id: int, job: RawJob, seen_at: str | None = None
@@ -511,26 +499,6 @@ def job_locations(conn: sqlite3.Connection, job_id: int) -> list[Location]:
         (job_id,),
     ).fetchall()
     return [Location(r["city"], r["province"], r["country"], bool(r["remote"]), r["raw"]) for r in rows]
-
-
-def search_jobs(conn: sqlite3.Connection, query: str, limit: int = 50) -> list[sqlite3.Row]:
-    """Full-text search over title, company, department and description.
-
-    *query* uses FTS5 syntax: words, "exact phrases", OR, prefix*.
-    """
-    return conn.execute(
-        """
-        SELECT j.*, c.name AS company
-        FROM jobs_fts f
-        JOIN jobs j ON j.id = f.rowid
-        JOIN boards b ON b.id = j.board_id
-        JOIN companies c ON c.id = b.company_id
-        WHERE jobs_fts MATCH ?
-        ORDER BY f.rank
-        LIMIT ?
-        """,
-        (query, limit),
-    ).fetchall()
 
 
 # --- settings ----------------------------------------------------------------------
