@@ -11,6 +11,7 @@ import { useLoad } from "../state";
 import type { JobStatus, JobSummary } from "../types";
 import DecisionBar from "./DecisionBar";
 import StatusSelect from "./StatusSelect";
+import TailorButton from "./TailorButton";
 
 interface Props {
   job: JobSummary;
@@ -144,6 +145,11 @@ export default function JobPreview({ job, pattern, busy, onDecide }: Props) {
           <div className="skeleton h-3 w-11/12" />
           <div className="skeleton h-3 w-10/12" />
           <div className="skeleton h-3 w-9/12" />
+        </div>
+      )}
+      {d?.description && (
+        <div className="preview-tailor">
+          <TailorButton jobId={job.id} />
         </div>
       )}
       {d &&

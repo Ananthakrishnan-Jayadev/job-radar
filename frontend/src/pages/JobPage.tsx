@@ -8,8 +8,8 @@ import StatusSelect from "../components/StatusSelect";
 import { JOB_STATUS_LABEL, SIZE_LABEL, SYSTEM_LABEL, WORKPLACE_LABEL, formatDate, formatDateTime, tidyText } from "../format";
 import { isTyping, useKeys } from "../keys";
 import { lastResults } from "../params";
-import TaskStatus from "../components/TaskStatus";
-import { useApp, useLoad } from "../state";
+import TailorButton from "../components/TailorButton";
+import { useLoad } from "../state";
 import type { JobDetail, JobStatus } from "../types";
 
 export default function JobPage() {
@@ -246,23 +246,13 @@ function Notes({ job, onSaved }: { job: JobDetail; onSaved: (notes: string) => v
 
 /** A resume and cover letter tailored to this job, written by Claude into your own Word files. */
 function TailorPanel({ jobId }: { jobId: number }) {
-  const { task, runTask } = useApp();
-  const [error, setError] = useState<string | null>(null);
-  const busy = task?.running && task.name === "tailor";
-
   return (
     <section className="panel">
       <h2>Tailored application</h2>
       <p className="hint">
         A resume and cover letter for this job, as Word and PDF, in data/applications. Takes a few minutes.
       </p>
-      {!busy && (
-        <button type="button" disabled={task?.running} onClick={() => runTask(() => api.tailorJob(jobId), setError)}>
-          Generate resume and cover letter
-        </button>
-      )}
-      {error && <p className="error" role="alert">{error}</p>}
-      <TaskStatus name="tailor" />
+      <TailorButton jobId={jobId} />
     </section>
   );
 }
