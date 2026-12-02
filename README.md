@@ -285,6 +285,20 @@ clear. Job pages for postings older than the age limit are never opened. To paus
 `[workday] enabled = false` in `config.local.toml` and restart; the Scans
 page says it's paused.
 
+**Workday uses a browser's TLS handshake.** Since 16 November 2026 Cloudflare
+in front of Workday has answered Python's HTTP client with a challenge
+(HTTP 429, `cf-mitigated: challenge`) on every board, from several addresses,
+while `curl` from the same machine got through — so the check is judging the
+client, not the network. `[workday] impersonate = "chrome"` (the default)
+asks Workday through [curl_cffi], which sends the TLS handshake a Chrome
+browser sends; **your user agent is still Job Radar's own**, and the request
+is still refused and the site still skipped the moment a challenge comes
+back. Only Workday uses this client; every other source keeps plain httpx.
+Set `impersonate = ""` to go back to httpx. Background and the test that led
+here: `docs/workday-block.md`.
+
+[curl_cffi]: https://github.com/lexiforest/curl_cffi
+
 Not read (yet): iCIMS, Avature, Oracle Cloud, ADP, Taleo and Eploy (FDM
 Group's careers site, which pages its list with form posts). Adding such a
 company by link finds no board; track its jobs one at a time with **Add a

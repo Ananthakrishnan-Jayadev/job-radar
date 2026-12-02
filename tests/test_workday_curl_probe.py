@@ -242,8 +242,8 @@ def test_importing_the_prototype_does_not_need_curl_cffi():
     assert done.stdout.strip() == "ok"
 
 
-def test_main_says_how_to_install_the_extra_when_it_is_missing(monkeypatch, capsys):
+def test_main_says_how_to_install_curl_cffi_when_it_is_missing(monkeypatch, capsys):
     monkeypatch.setattr(proto, "curl_available", lambda: False)
     code = proto.main([f"TD={TD}", "--no-httpx"])
     assert code == 2
-    assert "prototype" in capsys.readouterr().err
+    assert "pip install" in capsys.readouterr().err

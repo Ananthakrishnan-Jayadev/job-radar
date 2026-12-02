@@ -42,6 +42,13 @@ class WorkdaySettings:
     min_interval_seconds: float = 4.0
     # Used for big Workday boards until saved searches exist (phase 3).
     search_terms: list[str] = field(default_factory=lambda: list(DEFAULT_SEARCH_TERMS))
+    # Empty: plain httpx, which Workday's bot protection challenges (HTTP 429 +
+    # cf-mitigated: challenge) from every address we tried. A curl_cffi
+    # impersonation such as "chrome" sends a browser's TLS handshake instead,
+    # with our own user agent, which read every board tested on 2026-12-02
+    # (docs/workday-block.md). "" turns it off; other values are curl_cffi's
+    # own names: chrome, chrome124, safari, firefox, edge.
+    impersonate: str = ""
 
 
 @dataclass

@@ -16,8 +16,17 @@ boards are skipped until the next scan instead of asking again.
 
 A bot-protection challenge (Cloudflare's `cf-mitigated: challenge`) means the
 site doesn't want this automated traffic: no retries, no other user agent, and
-that site's boards are skipped for the rest of the scan. We don't try to get
-past such checks.
+that site's boards are skipped for the rest of the scan, whatever client sent
+the request. We don't try to get past such checks.
+
+One exception, and it is about *which* handshake we knock with, not with
+getting past a "no": Workday (and only Workday, and only when
+`workday.impersonate` names a browser) is asked through curl_cffi, which
+speaks a browser's TLS handshake. Our own user agent and headers are still
+sent. Cloudflare in front of Workday challenges Python's handshake from the
+same address that curl gets through from (docs/workday-block.md, 2026-12-02),
+so the check is judging the client; a real handshake is the honest way to
+ask. Every other source keeps the httpx client.
 """
 
 from __future__ import annotations
@@ -25,7 +34,7 @@ from __future__ import annotations
 import asyncio
 from email.utils import parsedate_to_datetime
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Mapping, Protocol
 from urllib.parse import urlsplit
 
 import httpx
@@ -45,6 +54,38 @@ class NotFound(FetchError):
 _SITES = {".myworkdayjobs.com": "Workday", ".myworkdaysite.com": "Workday"}
 
 
+class Response(Protocol):
+    """What `_check`, `_json` and `_challenged` need: httpx or curl_cffi answers alike."""
+
+    status_code: int
+    headers: Mapping[str, str]
+    text: str
+
+    def json(self) -> Any: ...
+
+
+class CurlClient:
+    """Workday through curl_cffi: our own headers, a browser's TLS handshake.
+
+    Used only when `workday.impersonate` is set. It takes httpx's call shape
+    (`follow_redirects`, and the caller's headers merged over the defaults) so
+    `_send` only has to pick a client, not format two kinds of request.
+    """
+
+    def __init__(self, impersonate: str, headers: dict[str, str], timeout: float):
+        from curl_cffi.requests import AsyncSession  # only imported when used
+
+        self._session = AsyncSession(impersonate=impersonate, headers=headers, timeout=timeout,
+                                     allow_redirects=False)
+
+    async def request(self, method: str, url: str, follow_redirects: bool = False,
+                      **kwargs: Any) -> Any:
+        return await self._session.request(method, url, allow_redirects=follow_redirects, **kwargs)
+
+    async def aclose(self) -> None:
+        await self._session.close()
+
+
 def site_of(host: str) -> str:
     """The site a host belongs to: "Workday" for any company's Workday host, else the host."""
     for suffix, site in _SITES.items():
@@ -53,13 +94,14 @@ def site_of(host: str) -> str:
     return host
 
 
-def _challenged(response: httpx.Response) -> bool:
+def _challenged(response: Response) -> bool:
     """A bot-protection check rather than an answer (Cloudflare's managed challenge)."""
     return response.headers.get("cf-mitigated", "").lower() == "challenge"
 
 
 class HttpClient:
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None,
+                 curl: Any | None = None):
         self.settings = settings
         self._client = httpx.AsyncClient(
             headers={"User-Agent": settings.user_agent, "Accept": "application/json"},
@@ -67,6 +109,20 @@ class HttpClient:
             follow_redirects=False,
             transport=transport,
         )
+        # A transport alone means tests: they stay on httpx, so recorded answers keep working.
+        self._curl: Any | None = None
+        self._timeout_errors: tuple[type[BaseException], ...] = (httpx.TimeoutException,)
+        self._transport_errors: tuple[type[BaseException], ...] = (httpx.TransportError,)
+        if curl is not None or (settings.workday.impersonate and transport is None):
+            from curl_cffi.requests.exceptions import CurlError, Timeout
+
+            self._timeout_errors += (Timeout,)
+            self._transport_errors += (CurlError,)
+            self._curl = curl or CurlClient(
+                settings.workday.impersonate,
+                {"User-Agent": settings.user_agent, "Accept": "application/json"},
+                settings.http.timeout_seconds,
+            )
         self._host_limits: dict[str, asyncio.Semaphore] = {}
         self._fallback_hosts: set[str] = set()  # hosts that rejected our honest user agent
         self._slow_hosts: set[str] = set()  # sites that answered 429: pause before each request
@@ -78,6 +134,8 @@ class HttpClient:
 
     async def __aexit__(self, *exc) -> None:
         await self._client.aclose()
+        if self._curl is not None:
+            await self._curl.aclose()
 
     async def pause(self, seconds: float | None = None) -> None:
         delay = self.settings.http.page_delay_seconds if seconds is None else seconds
@@ -90,7 +148,7 @@ class HttpClient:
     async def post_json(self, url: str, body: dict) -> Any:
         return _json(await self.request("POST", url, json=body))
 
-    async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
+    async def request(self, method: str, url: str, **kwargs) -> Response:
         host = urlsplit(url).netloc
         site = site_of(host)
         if site in self._blocked:
@@ -129,19 +187,20 @@ class HttpClient:
                                       follow_redirects=True)
         return response.text
 
-    async def _send(self, method: str, url: str, host: str, site: str, **kwargs) -> httpx.Response:
+    async def _send(self, method: str, url: str, host: str, site: str, **kwargs) -> Any:
         headers = dict(kwargs.pop("headers", None) or {})
         if host in self._fallback_hosts:
             headers["User-Agent"] = self.settings.http.fallback_user_agent
+        client = self._curl if (site == "Workday" and self._curl is not None) else self._client
         failures = rate_limits = 0
         while True:
             try:
-                response = await self._client.request(method, url, headers=headers, **kwargs)
-            except httpx.TimeoutException as exc:
+                response = await client.request(method, url, headers=headers, **kwargs)
+            except self._timeout_errors as exc:
                 failures += 1
                 if failures == 2:
                     raise FetchError(f"timed out after {self.settings.http.timeout_seconds}s") from exc
-            except httpx.TransportError as exc:
+            except self._transport_errors as exc:
                 failures += 1
                 if failures == 2:
                     raise FetchError(f"network error: {exc}") from exc
@@ -165,7 +224,7 @@ class HttpClient:
             await self.pause(max(self.settings.http.page_delay_seconds * 4, 0))
 
 
-def _retry_after(response: httpx.Response) -> float | None:
+def _retry_after(response: Response) -> float | None:
     """How long a 429 asks us to wait (Retry-After: seconds or a date), at most a minute."""
     value = response.headers.get("retry-after", "").strip()
     if not value:
@@ -180,7 +239,7 @@ def _retry_after(response: httpx.Response) -> float | None:
     return min(max(seconds, 0), 60)
 
 
-def _check(response: httpx.Response) -> httpx.Response:
+def _check(response: Response) -> Response:
     status = response.status_code
     if 200 <= status < 300:
         return response
@@ -196,7 +255,7 @@ def _check(response: httpx.Response) -> httpx.Response:
     raise FetchError(f"HTTP {status}")
 
 
-def _json(response: httpx.Response) -> Any:
+def _json(response: Response) -> Any:
     try:
         return response.json()
     except ValueError as exc:

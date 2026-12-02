@@ -18,13 +18,13 @@ If only the curl arms read jobs, the block is about the client and the
 challenged, the block follows something else (IP, account) and the honest
 workarounds in the doc are the way forward.
 
-Nothing here is imported by a scan or by ``jobradar serve``. Delete this
-package and the ``prototype`` extra in ``pyproject.toml`` and nothing else
-changes.
+Nothing here is imported by a scan or by ``jobradar serve``: the scanner has
+its own copy of the useful arm (``HttpClient`` uses ``CurlClient`` when
+``[workday] impersonate`` is set). This module stays as the A/B experiment
+that showed why.
 
-Run (the human installs the extra once):
+Run:
 
-    .venv/bin/pip install -e ".[prototype]"
     .venv/bin/python -m jobradar.prototypes.workday_curl --from-db --limit 5
     .venv/bin/python -m jobradar.prototypes.workday_curl --sitemap \\
         "TD=https://td.wd3.myworkdayjobs.com/TD_Bank_Careers" \\
@@ -181,7 +181,7 @@ class _CurlSession:
 
     def __init__(self, impersonate: str, timeout: float, proxy: str | None,
                  headers: dict | None = None):
-        from curl_cffi.requests import AsyncSession  # optional extra
+        from curl_cffi.requests import AsyncSession  # only imported when a curl arm runs
 
         self._inner = AsyncSession(
             impersonate=impersonate,
@@ -346,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     impersonations = [i.strip() for i in args.curl.split(",") if i.strip()]
     built = arms(settings, impersonations, args.honest, args.proxy, not args.no_httpx)
     if not built:
-        print("the prototype extra is not installed: .venv/bin/pip install -e \".[prototype]\"",
+        print("curl_cffi is not installed: .venv/bin/pip install -e .",
               file=sys.stderr)
         return 2
 

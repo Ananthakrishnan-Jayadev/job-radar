@@ -31,6 +31,13 @@ rate_limited_delay_seconds = 2.0
 # they don't count as failing. Use it while Workday's bot protection blocks
 # the scan; set it back to true (and restart) to try again.
 enabled = true
+# Which handshake Workday sees. "" is Python's (httpx), which Cloudflare
+# challenges on every Workday board from every address tried. "chrome" asks
+# through curl_cffi with a browser's TLS handshake and our own user agent,
+# which read all five boards tested on 2026-12-02 (docs/workday-block.md).
+# Only Workday uses it; every other source keeps httpx. Other values are
+# curl_cffi's names: chrome124, safari, firefox, edge.
+impersonate = "chrome"
 # List every Canadian job when a board has at most this many;
 # above it, search per saved search instead.
 max_list = 400
