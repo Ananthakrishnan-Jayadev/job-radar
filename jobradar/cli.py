@@ -273,6 +273,24 @@ def cmd_enrich(args) -> int:
     return 0
 
 
+def cmd_tailor(args) -> int:
+    from . import tailor
+
+    settings = load_settings(args.root)
+    conn, _ = _open_db(args)
+    print(f"Tailoring a resume and cover letter to job {args.job_id} (a few minutes)...")
+    try:
+        r = tailor.tailor_job(conn, settings, args.job_id, model=args.model)
+    except (tailor.TailorError, tailor.LevelsError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"Saved to {r.folder}\n  resume: {r.resume_file}, {r.pages} page, {r.revisions} revision(s); "
+          f"match {r.match_percent}%")
+    for w in r.warnings:
+        print(f"  check: {w}")
+    return 0
+
+
 def cmd_levels(args) -> int:
     from . import levels
 
@@ -460,6 +478,11 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--limit", type=int, help="ask about at most this many jobs")
     lv.add_argument("--dry-run", action="store_true", help="print the answers without saving them")
     lv.set_defaults(func=cmd_levels)
+
+    tl = sub.add_parser("tailor", help="a tailored resume and cover letter (Word + PDF) for one job")
+    tl.add_argument("job_id", type=int)
+    tl.add_argument("--model", help="Claude model (default: [claude] model)")
+    tl.set_defaults(func=cmd_tailor)
 
     cands = sub.add_parser("candidates", help="companies suggested by stillhiring.today")
     cands.add_argument("action", choices=["refresh", "list"])

@@ -333,52 +333,25 @@ def ask_claude(conn: sqlite3.Connection, settings: Settings, *, model: str | Non
     """Ask Claude about each job missing a level or years, one `claude -p` run per job,
     saving each answer as it comes (as ask_ollama does).
 
-    Runs with Claude Code's tools switched off, a short system prompt and a
-    JSON schema for the answer, in an
-    empty folder (so no project's CLAUDE.md or skills are loaded). An
-    ANTHROPIC_API_KEY in the environment is left out, so the subscription is
-    used, never per-token API billing.
-    runner: subprocess.run, or a fake in tests."""
+    See call_claude for how Claude Code is run. runner: subprocess.run, or a fake in tests."""
     c = settings.claude
     summary = AskSummary(model=model or c.model)
-    rows = jobs_to_ask(conn)[:limit] if limit else jobs_to_ask(conn)
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-    # Always the same empty folder: Claude Code keeps per-folder history, so a
-    # new folder each run would leave a new one behind every time.
-    workdir = os.path.join(tempfile.gettempdir(), "jobradar-claude")
-    os.makedirs(workdir, exist_ok=True)
+    rows = jobs_to_ask(conn)[:limit or None]
     for i, row in enumerate(rows):
         if progress:
             progress(i, len(rows))
         prompt = _PROMPT.format(title=row["title"], text=plain_text(row["description"])[:c.max_chars])
-        # --tools "" switches off Claude Code's tools (its JSON answer still works),
-        # and a one-line system prompt replaces its long default: about 1,600
-        # tokens a job instead of 18,000 of your usage.
-        command = [c.command, "-p", prompt, "--output-format", "json", "--json-schema", json.dumps(_SCHEMA),
-                   "--tools", "", "--system-prompt", _CLAUDE_SYSTEM, "--model", summary.model]
         try:
-            done = runner(command, capture_output=True, text=True, timeout=c.timeout_seconds,
-                          cwd=workdir, env=env)
-        except FileNotFoundError as exc:
-            raise LevelsError(f"Claude Code isn't installed here (no `{c.command}` command). Install it, "
-                              "or set [ai] provider = \"ollama\".") from exc
+            answer = call_claude(settings, prompt, _SCHEMA, _CLAUDE_SYSTEM, model=summary.model, runner=runner)
         except subprocess.TimeoutExpired:
             summary.failed += 1
             continue
-        try:
-            reply = json.loads(done.stdout)
-        except ValueError:
-            reply = {}
-        if done.returncode != 0 or reply.get("is_error") or not reply:
-            summary.stopped = _claude_stop_reason(done, reply)
+        except ClaudeStopped as exc:
+            summary.stopped = str(exc)
             break
         summary.asked += 1
-        answer = reply.get("structured_output")
         try:
-            if isinstance(answer, dict):
-                level, years = parse_answer(json.dumps(answer))
-            else:  # no schema output: read the text answer instead
-                level, years = parse_answer(str(reply.get("result", "")))
+            level, years = parse_answer(json.dumps(answer) if "result" not in answer else str(answer["result"]))
         except ValueError:
             summary.failed += 1
             continue
@@ -386,6 +359,46 @@ def ask_claude(conn: sqlite3.Connection, settings: Settings, *, model: str | Non
     if summary.stopped and summary.asked == 0:
         raise LevelsError(summary.stopped)
     return summary
+
+
+class ClaudeStopped(LevelsError):
+    """Claude Code refused the request (not signed in, usage limit, other failure)."""
+
+
+def call_claude(settings: Settings, prompt: str, schema: dict, system: str, *, model: str | None = None,
+                timeout: float | None = None, runner=subprocess.run) -> dict:
+    """One `claude -p` run: the answer matching *schema*, or {"result": text} when
+    Claude Code gave no schema output.
+
+    The prompt goes in on stdin (no limit on its size). Claude Code's tools are
+    switched off (its JSON answer still works), and a short system prompt replaces
+    its long default: a job's level question costs about 1,600 tokens, not 18,000.
+    It runs in an empty folder, so no project's CLAUDE.md or skills are loaded, and
+    without ANTHROPIC_API_KEY, so the subscription is used, never per-token billing.
+    Raises LevelsError if Claude Code isn't installed, ClaudeStopped if it refuses;
+    subprocess.TimeoutExpired passes through. runner: subprocess.run, or a fake in tests."""
+    c = settings.claude
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    # Always the same empty folder: Claude Code keeps per-folder history, so a
+    # new folder each run would leave a new one behind every time.
+    workdir = os.path.join(tempfile.gettempdir(), "jobradar-claude")
+    os.makedirs(workdir, exist_ok=True)
+    command = [c.command, "-p", "--output-format", "json", "--json-schema", json.dumps(schema),
+               "--tools", "", "--system-prompt", system, "--model", model or c.model]
+    try:
+        done = runner(command, input=prompt, capture_output=True, text=True,
+                      timeout=timeout or c.timeout_seconds, cwd=workdir, env=env)
+    except FileNotFoundError as exc:
+        raise LevelsError(f"Claude Code isn't installed here (no `{c.command}` command). Install it, "
+                          "or set [ai] provider = \"ollama\".") from exc
+    try:
+        reply = json.loads(done.stdout)
+    except ValueError:
+        reply = {}
+    if done.returncode != 0 or reply.get("is_error") or not reply:
+        raise ClaudeStopped(_claude_stop_reason(done, reply))
+    answer = reply.get("structured_output")
+    return answer if isinstance(answer, dict) else {"result": reply.get("result", "")}
 
 
 def _claude_stop_reason(done: subprocess.CompletedProcess, reply: dict) -> str:

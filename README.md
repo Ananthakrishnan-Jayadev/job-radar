@@ -164,6 +164,43 @@ questions come from Greenhouse's public API, and nothing about you is sent
 anywhere but the form you submit. `jobradar apply <job number> --resume
 cv.pdf` does the same from the command line.
 
+## Tailored résumé and cover letter
+
+On any job with a description, **Generate resume and cover letter** (job
+page) or `jobradar tailor <job number>` writes, in about three minutes:
+
+```
+data/applications/<title> - <company>/
+  <Your_Name>_Resume.docx / .pdf
+  <Your_Name>_Cover_Letter.docx / .pdf
+  notes.md     match %, project shortlist, swaps, skills gap, things to check
+```
+
+How it works:
+
+- Your kit is `data/apply-kit/` (git-ignored): your résumé `.docx` files,
+  your project notes (`.md`, `.txt`) and `instructions.md`, the rules Claude
+  follows (what may change, the layout rules, how to cut or fill a page).
+- Claude (`claude -p` on your subscription, `[claude] model`) picks a résumé
+  and answers with **text only**: summary, bullets, up to 5 skill groups,
+  cover letter, notes. Job Radar puts that text into **your own .docx**,
+  paragraph by paragraph, keeping each paragraph's style and the bold
+  project names, so fonts, margins and spacing never change.
+- LibreOffice makes the PDFs; `pdftotext` measures the résumé: pages,
+  free lines at the bottom, and how full each bullet's last line is. If it
+  runs past one page, leaves more space than your own résumé does, or ends a
+  bullet on a nearly empty line, Claude gets those exact lines with
+  character targets and answers again (up to 2 times). The best version is
+  kept; anything still off is listed in `notes.md`.
+- Also in `notes.md`: skills it added that you don't have yet (remove what
+  you can't pick up), em dashes it replaced, and any number in the new text
+  that isn't in your files.
+
+Needs LibreOffice (`soffice`), `pdftotext` (poppler-utils) and your résumé
+fonts installed, so run it on the laptop; the server image has none of them.
+Each job is one to three Claude answers, each carrying your whole kit
+(roughly 20,000 to 30,000 tokens, estimated from the kit's size).
+
 ## Which roles
 
 `roles.toml` decides which job titles count: software development, data
@@ -286,6 +323,7 @@ Run these from the project folder (or activate the venv with
 .venv/bin/jobradar levels       # counts by level, and how many lack a level or years
 .venv/bin/jobradar levels --ai  # ask Ollama to read those postings (once each)
 .venv/bin/jobradar levels --ai --model nemotron-3-nano:30b-cloud --limit 50 --dry-run
+.venv/bin/jobradar tailor 10811   # tailored résumé + cover letter (Word, PDF) for job 10811
 ```
 
 Adding jobs by hand, backups and board health:

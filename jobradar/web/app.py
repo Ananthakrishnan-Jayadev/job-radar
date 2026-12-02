@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from .. import backup, candidates, dashboard, db, enrich, levels, manual, queries, removal, resumes, scan, tracking
+from .. import backup, candidates, dashboard, db, enrich, levels, manual, queries, removal, resumes, scan, tailor, tracking
 from ..apply.browser import playwright_ready
 from ..apply.greenhouse import ApplyError
 from ..apply.run import plan_application
@@ -606,6 +606,19 @@ def create_app(settings: Settings, db_path: Path | None = None,
             return text + (f". Stopped early: {s.stopped}" if s.stopped else ".")
 
         if not tasks.start("levels", work):
+            raise HTTPException(409, "another task is already running")
+        return tasks.state()
+
+    @app.post("/api/jobs/{job_id}/tailor", status_code=202)
+    def start_tailor(job_id: int):
+        def work(progress) -> str:
+            with closing(db.connect(db_path)) as own:
+                r = tailor.tailor_job(own, settings, job_id, progress=progress)
+            text = (f"Saved to {r.folder}: resume ({r.pages} page, {r.revisions} revision(s), "
+                    f"{r.resume_file}) and cover letter. Match {r.match_percent}%.")
+            return text + (f" {len(r.warnings)} thing(s) to check in notes.md." if r.warnings else "")
+
+        if not tasks.start("tailor", work):
             raise HTTPException(409, "another task is already running")
         return tasks.state()
 

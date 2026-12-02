@@ -336,7 +336,7 @@ def test_ask_claude_saves_structured_answers(conn, tmp_path, settings, monkeypat
     assert (summary.asked, summary.levels_found, summary.years_found) == (1, 1, 1)
     assert _level(conn, ids["Backend Developer"]) == ("mid", 3, "claude:sonnet")
     command, kwargs = fake.calls[0]
-    assert command[:2] == ["claude", "-p"] and "Backend Developer" in command[2]
+    assert command[:2] == ["claude", "-p"] and "Backend Developer" in kwargs["input"]  # prompt on stdin
     assert command[command.index("--tools") + 1] == ""  # no tools
     assert "--system-prompt" in command  # not Claude Code's long default
     assert json.loads(command[command.index("--json-schema") + 1])["required"] == ["level", "min_years"]
