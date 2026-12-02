@@ -13,6 +13,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Prototypes only (jobradar/prototypes/): impersonating a browser's TLS
+# fingerprint. Not installed by default and not used by a scan.
+prototype = ["curl-cffi>=0.7"]
 
 [project.scripts]
 jobradar = "jobradar.cli:main"
