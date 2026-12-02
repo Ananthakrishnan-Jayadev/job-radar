@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import date
@@ -37,6 +38,8 @@ from ..roles import rules_for, sync_roles
 from .applier import ApplyRunner
 from .scanner import ScanRunner
 from .tasks import TaskRunner
+
+TAILOR_AT_ONCE = 4  # tailored applications made at the same time; more wait their turn
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -609,18 +612,29 @@ def create_app(settings: Settings, db_path: Path | None = None,
             raise HTTPException(409, "another task is already running")
         return tasks.state()
 
+    # Tailoring runs per job, several at once (each is its own Claude request and
+    # LibreOffice); at most TAILOR_AT_ONCE work at a time, the rest wait their turn.
+    tailoring: dict[int, TaskRunner] = {}
+    tailor_slots = threading.Semaphore(TAILOR_AT_ONCE)
+
     @app.post("/api/jobs/{job_id}/tailor", status_code=202)
     def start_tailor(job_id: int):
         def work(progress) -> str:
-            with closing(db.connect(db_path)) as own:
+            with tailor_slots, closing(db.connect(db_path)) as own:
                 r = tailor.tailor_job(own, settings, job_id, progress=progress)
             text = (f"Saved to {r.folder}: resume ({r.pages} page, {r.revisions} revision(s), "
                     f"{r.resume_file}) and cover letter. Match {r.match_percent}%.")
             return text + (f" {len(r.warnings)} thing(s) to check in notes.md." if r.warnings else "")
 
-        if not tasks.start("tailor", work):
-            raise HTTPException(409, "another task is already running")
-        return tasks.state()
+        runner = tailoring.setdefault(job_id, TaskRunner())
+        if not runner.start("tailor", work):
+            raise HTTPException(409, "this job is already being tailored")
+        return runner.state()
+
+    @app.get("/api/jobs/{job_id}/tailor")
+    def tailor_state(job_id: int):
+        runner = tailoring.get(job_id)
+        return runner.state() if runner else TaskRunner().state()
 
     @app.get("/api/tasks/current")
     def current_task():

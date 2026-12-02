@@ -186,15 +186,22 @@ How it works:
   cover letter, notes. Job Radar puts that text into **your own .docx**,
   paragraph by paragraph, keeping each paragraph's style and the bold
   project names, so fonts, margins and spacing never change.
-- LibreOffice makes the PDFs; `pdftotext` measures the résumé: pages,
-  free lines at the bottom, and how full each bullet's last line is. If it
-  runs past one page, leaves more space than your own résumé does, or ends a
-  bullet on a nearly empty line, Claude gets those exact lines with
-  character targets and answers again (up to 2 times). The best version is
-  kept; anything still off is listed in `notes.md`.
+- LibreOffice makes the PDFs; `pdftotext` measures the résumé line by line.
+  The rule is one page, **no free lines**, every bullet ending on a full
+  line (at most 4 lines a bullet). The first draft is written at full
+  length and usually spills 3 to 6 lines onto page 2; Claude is then told
+  exactly how many lines to save, which 4-line project bullets to bring to
+  3 full lines, and the character range for each (or, if the page is short,
+  how many lines to add). Up to 2 revisions; the best version is kept.
+- The last fraction of a line is closed by Job Radar itself: it renders the
+  page a few times to find the most space before the section headings (at
+  most 10 pt more, or 4 pt less, each) that still fits one page, so the
+  last line lands at the bottom.
 - Also in `notes.md`: skills it added that you don't have yet (remove what
   you can't pick up), em dashes it replaced, and any number in the new text
   that isn't in your files.
+
+Several jobs can be generated at once (4 at a time; more wait their turn).
 
 Needs LibreOffice (`soffice`), `pdftotext` (poppler-utils) and your résumé
 fonts installed, so run it on the laptop; the server image has none of them.

@@ -116,6 +116,7 @@ export const api = {
   findMissingBoards: () => request<TaskState>("POST", "/api/find-boards"),
   askLevels: () => request<TaskState>("POST", "/api/levels/ask"),
   tailorJob: (id: number) => request<TaskState>("POST", `/api/jobs/${id}/tailor`),
+  tailorState: (id: number) => request<TaskState>("GET", `/api/jobs/${id}/tailor`),
   readJobLink: (url: string) =>
     request<{ existing?: number; draft?: JobDraft }>("POST", "/api/jobs/from-link", { url }),
   addManualJob: (job: Omit<JobDraft, "found" | "note" | "country"> & { status: JobStatus }) =>

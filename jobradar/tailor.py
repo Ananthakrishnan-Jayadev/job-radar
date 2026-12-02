@@ -35,7 +35,12 @@ from .levels import LevelsError, call_claude, plain_text
 
 MAX_REVISIONS = 2
 SHORT_LAST_LINE = 0.6  # a bullet's last line less full than this is flagged
-EXTRA_EMPTY_LINES = 1.0  # more free lines at the bottom than your own resume has is flagged
+CUT_LAST_LINE = 0.35  # ...and one less full than this is cut, not filled (a few words, not most of a line)
+MAX_BULLET_LINES = 4
+# The last fraction of a line is closed with spacing before section headings and
+# the second company: at most SPACE_ADD points more or SPACE_CUT less per gap.
+SPACE_ADD, SPACE_CUT = 10.0, 4.0
+PROBE = 40.0  # points per gap tried when measuring how much room is left
 TIMEOUT = 600  # seconds for one Claude answer (it writes a whole resume)
 
 _SYSTEM = ("You tailor a candidate's resume and cover letter to one job, following the instructions "
@@ -88,8 +93,12 @@ class Resume:
 @dataclass
 class Layout:
     pages: int
-    empty_lines: float  # free lines at the bottom of page 1
+    empty_lines: float  # free lines at the bottom of page 1 (footer space included)
     overflow_lines: int  # lines past page 1
+    pitch: float = 12.0  # points from one line to the next
+    free_lines: float = 0.0  # whole lines that still fit (measured by fit_page)
+    extra_space: float = 0.0  # points added (or, negative, removed) before each gap
+    closed: bool = False  # the spacing took up all the room left: the page is full
 
 
 @dataclass
@@ -337,40 +346,181 @@ def measure(resume: Resume, xml: str, pdf: Path) -> Layout:
     pitch = statistics.median(steps) if steps else 12.0
     bottom = max(ln.y1 for ln in first)
     return Layout(pages=max(ln.page for ln in lines), empty_lines=max(0.0, (height - margin - bottom) / pitch),
-                  overflow_lines=sum(1 for ln in lines if ln.page > 1))
+                  overflow_lines=sum(1 for ln in lines if ln.page > 1), pitch=pitch)
 
 
-def problems(resume: Resume, layout: Layout, empty_ok: float = 2.0) -> list[str]:
-    """What to fix, in words Claude can act on, with exact character targets.
-    empty_ok: free lines allowed at the bottom (your own resume's, plus EXTRA_EMPTY_LINES)."""
+# ---------- closing the last fraction of a line with spacing ----------
+
+_AFTER_SPACING = ("w:ind", "w:contextualSpacing", "w:mirrorIndents", "w:suppressOverlap", "w:jc",
+                  "w:textDirection", "w:textAlignment", "w:textboxTightWrap", "w:outlineLvl", "w:divId",
+                  "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange")
+
+
+def style_space_before(docx: Path) -> dict[str, int]:
+    """Each paragraph style's space before, in twentieths of a point (following basedOn)."""
+    with zipfile.ZipFile(docx) as z:
+        styles = z.read("word/styles.xml").decode("utf-8")
+    own, parent = {}, {}
+    for sid, body in re.findall(r'<w:style [^>]*w:styleId="([^"]+)"[^>]*>(.*?)</w:style>', styles, re.S):
+        m = re.search(r'<w:spacing [^>]*w:before="(\d+)"', body)
+        if m:
+            own[sid] = int(m.group(1))
+        b = re.search(r'<w:basedOn w:val="([^"]+)"/>', body)
+        if b:
+            parent[sid] = b.group(1)
+
+    def before(sid: str, depth: int = 0) -> int:
+        if sid in own or depth > 10 or sid not in parent:
+            return own.get(sid, 0)
+        return before(parent[sid], depth + 1)
+
+    return {sid: before(sid) for sid in set(own) | set(parent)}
+
+
+def gaps(resume: Resume) -> list[int]:
+    """Paragraphs whose space before can stretch: every section heading but the first,
+    and every company line but the first."""
+    headings = [i for i, p in enumerate(resume.paragraphs)
+                if (_STYLE.search(p) or [None, ""])[1] == "SectionHeader" and paragraph_text(p).strip().isupper()]
+    companies = [i for i, p in enumerate(resume.paragraphs) if (_STYLE.search(p) or [None, ""])[1] == "CompanyLine"]
+    return sorted(headings[1:] + companies[1:])
+
+
+def with_space(p: str, before_twips: int) -> str:
+    """Paragraph *p* with its space before set to *before_twips*."""
+    before_twips = max(0, round(before_twips))
+    spacing = re.search(r"<w:spacing\b[^>]*/>", p)
+    if spacing:
+        tag = spacing.group(0)
+        new = (re.sub(r'w:before="\d+"', f'w:before="{before_twips}"', tag) if "w:before=" in tag
+               else tag.replace("<w:spacing", f'<w:spacing w:before="{before_twips}"', 1))
+        return p.replace(tag, new, 1)
+    element = f'<w:spacing w:before="{before_twips}"/>'
+    if "<w:pPr>" not in p:
+        head = re.match(r"<w:p(?:\s[^>]*)?>", p).group(0)
+        return head + f"<w:pPr>{element}</w:pPr>" + p[len(head):]
+    ppr = re.search(r"<w:pPr>.*?</w:pPr>", p, re.S)
+    body = ppr.group(0)
+    at = min((body.find("<" + tag) for tag in _AFTER_SPACING if body.find("<" + tag) > 0),
+             default=len(body) - len("</w:pPr>"))
+    return p[:ppr.start()] + body[:at] + element + body[at:] + p[ppr.end():]
+
+
+def spaced(resume: Resume, xml: str, extra_points: float, style_before: dict[str, int]) -> str:
+    """xml with *extra_points* more (or fewer) space before each gap paragraph."""
+    if not extra_points:
+        return xml
+    paragraphs = _PARA.findall(xml)
+    changes = {}
+    for i in gaps(resume):
+        p = paragraphs[i]
+        own = re.search(r'<w:spacing\b[^>]*w:before="(\d+)"', p)
+        base = int(own.group(1)) if own else style_before.get((_STYLE.search(p) or [None, ""])[1], 0)
+        changes[i] = with_space(p, base + extra_points * 20)
+    return _replace_paragraphs(xml, changes)
+
+
+def fit_page(resume: Resume, xml: str, source: Path, folder: Path, work: Path) -> tuple[str, Layout]:
+    """Stretch or shrink the gaps so the last line lands at the bottom of page 1.
+
+    Renders a few times to find the most space that still fits one page: that is
+    how much room is really left (footers and LibreOffice's own layout included).
+    Uses at most SPACE_ADD more or SPACE_CUT less per gap; free_lines says how
+    many whole lines were still free before stretching."""
+    style_before = style_space_before(source)
+    n = len(gaps(resume))
+    tries = iter(range(1000))
+
+    def render(extra: float) -> tuple[str, Path, int]:
+        x = spaced(resume, xml, extra, style_before)
+        docx = folder / f"fit-{next(tries)}.docx"
+        write_docx(source, x, docx)
+        pdf = to_pdf(docx, work)
+        return x, pdf, max(ln.page for ln in pdf_lines(pdf)[0])
+
+    x0, pdf0, pages = render(0.0)
+    if not n:
+        return x0, measure(resume, x0, pdf0)
+    if pages > 1:  # a little too long: closing the gaps a bit may be enough
+        x, pdf, pages = render(-SPACE_CUT)
+        if pages > 1:
+            return x0, measure(resume, x0, pdf0)  # really too long: Claude saves lines
+        lo, hi, best = -SPACE_CUT, 0.0, (-SPACE_CUT, x, pdf)
+    else:
+        lo, hi, best = 0.0, PROBE, (0.0, x0, pdf0)
+        x, pdf, pages = render(PROBE)
+        if pages == 1:  # room for more than PROBE per gap: plenty of free lines
+            lo, best = PROBE, (PROBE, x, pdf)
+    while hi - lo > 0.75:  # binary search: the most space that still fits one page
+        mid = (lo + hi) / 2
+        x, pdf, pages = render(mid)
+        if pages == 1:
+            lo, best = mid, (mid, x, pdf)
+        else:
+            hi = mid
+    fit = best[0]
+    use = min(fit, SPACE_ADD)
+    if use != fit:
+        x, pdf, _ = render(use)
+        best = (use, x, pdf)
+    layout = measure(resume, best[1], best[2])
+    layout.free_lines = max(0.0, fit) * n / layout.pitch
+    layout.extra_space = use
+    layout.closed = fit <= SPACE_ADD
+    return best[1], layout
+
+
+def _full(slot: Slot, k: int) -> str:
+    """The character range that puts *slot* on k lines with the last one at least 85% full."""
+    chars = len(_BOLD_MARK.sub(r"\1", slot.text))
+    per_line = chars / (slot.lines - 1 + slot.last_fill)
+    return f"{math.ceil((k - 0.15) * per_line)} to {math.floor(k * per_line) - 3} characters"
+
+
+def problems(resume: Resume, layout: Layout) -> list[str]:
+    """What to fix, in words Claude can act on: how many lines to save or add, which
+    bullets to change and the exact character range for each."""
     found = []
+    projects = [s for s in resume.slots if s.is_bullet and not s.fixed and s.lines and "**" in s.text]
     if layout.pages > 1:
-        found.append(f"The resume runs onto page {layout.pages}: {layout.overflow_lines} line(s) too long. "
-                     "Cut using 'When the page is too long, cut in this order'.")
-    elif layout.empty_lines > empty_ok:
-        lines = math.floor(layout.empty_lines - empty_ok + EXTRA_EMPTY_LINES)
-        found.append(f"The page is {lines} line(s) short: {layout.empty_lines:.1f} empty lines are left at the "
-                     "bottom. Add about that many lines using 'When the page is too short, add in this order'.")
+        n = layout.overflow_lines
+        four = [s for s in projects if s.lines >= 4]
+        found.append(
+            f"The resume is {n} line(s) too long: they spill onto page 2. Save exactly {n} line(s), no more: "
+            f"rewrite {n} of these {len(four)} AI Hub project bullets from {four[0].lines if four else 4} lines to "
+            "one line fewer, all lines full, starting with the one least relevant to this job: "
+            + ("; ".join(f"{s.id} ({s.lines} lines now) to {_full(s, s.lines - 1)}" for s in four) or "none")
+            + ". Change nothing else."
+            + (" There aren't enough 4-line project bullets: save the rest with 'When the page is too long, "
+               "cut in this order'." if len(four) < n else ""))
+    elif layout.free_lines >= 1:
+        n = math.floor(layout.free_lines)
+        three = [s for s in projects if s.lines <= 3]
+        found.append(
+            f"The page has {n} free line(s) at the bottom; it must have none. Add exactly {n} line(s), no more: "
+            f"rewrite {n} of these AI Hub project bullets to one line more, all lines full, with real detail "
+            "from the sources, starting with the one most relevant to this job: "
+            + ("; ".join(f"{s.id} ({s.lines} lines now) to {_full(s, s.lines + 1)}" for s in three) or "none")
+            + ". Change nothing else.")
     for s in resume.slots:
-        if s.lines and s.lines > 1 and s.last_fill is not None and s.last_fill < SHORT_LAST_LINE:
-            chars = len(_BOLD_MARK.sub(r"\1", s.text))
-            per_line = chars / (s.lines - 1 + s.last_fill)
-
-            def full(k: int) -> str:  # k lines, the last one at least 85% full
-                return f"{math.ceil((k - 0.15) * per_line)} to {math.floor(k * per_line) - 3} characters"
-
-            # Filling the last line never lengthens the page; cutting it is only worth it when too long.
-            k = s.lines - 1 if layout.pages > 1 else s.lines
+        if not s.lines or s.last_fill is None:
+            continue
+        if s.is_bullet and s.lines > MAX_BULLET_LINES:
+            found.append(f"{s.id}: {s.lines} lines; a bullet is at most {MAX_BULLET_LINES}. Cut: rewrite it to "
+                         f"{_full(s, MAX_BULLET_LINES)} ({MAX_BULLET_LINES} full lines).")
+        elif s.lines > 1 and s.last_fill < SHORT_LAST_LINE:
+            # Filling the last line never lengthens the page, so it's the default; a last line of
+            # a few words is cut instead (and the page too long always cuts).
+            k = s.lines - 1 if layout.pages > 1 or s.last_fill < CUT_LAST_LINE else s.lines
             how = "cut" if k < s.lines else "fill its last line"
-            found.append(f"{s.id}: {chars} characters on {s.lines} lines, last line only {s.last_fill:.0%} full "
-                         f"(a line holds about {per_line:.0f} characters). {how.capitalize()}: rewrite it to "
-                         f"{full(k)} ({k} full lines).")
+            found.append(f"{s.id}: {s.lines} lines, last line only {s.last_fill:.0%} full. {how.capitalize()}: "
+                         f"rewrite it to {_full(s, k)} ({k} full lines).")
     return found
 
 
-def _score(layout: Layout, issues: list[str], empty_ok: float) -> tuple:
-    """Lower is better: fits one page, then fills it, then fewest short last lines."""
-    return (layout.pages > 1, layout.overflow_lines, round(max(0.0, layout.empty_lines - empty_ok)), len(issues))
+def _score(layout: Layout, issues: list[str]) -> tuple:
+    """Lower is better: fits one page, then no free lines, then fewest short last lines."""
+    return (layout.pages > 1, layout.overflow_lines, math.floor(layout.free_lines), len(issues))
 
 
 # ---------- the whole job ----------
@@ -456,11 +606,10 @@ def tailor_job(conn: sqlite3.Connection, settings: Settings, job_id: int, *, mod
     with tempfile.TemporaryDirectory(prefix="jobradar-tailor-") as tmp:
         work = Path(tmp)
         step(0, total)
-        empty_ok = {}  # free lines your own resume leaves; a tailored one may leave a line more
         for n, r in enumerate(resumes):  # how the current bullets sit, so swaps keep their size
             copy = work / f"original-{n}.docx"
             shutil.copy(r.path, copy)
-            empty_ok[r.path.name] = measure(r, r.xml, to_pdf(copy, work)).empty_lines + EXTRA_EMPTY_LINES
+            measure(r, r.xml, to_pdf(copy, work))
         all_text = "\n".join(sources.values()) + "\n".join(paragraph_text(p) for r in resumes for p in r.paragraphs)
         base = "\n\n".join([
             instructions.read_text(encoding="utf-8"),
@@ -484,15 +633,18 @@ def tailor_job(conn: sqlite3.Connection, settings: Settings, job_id: int, *, mod
                 raise TailorError("Claude's answer wasn't in the expected shape; try again.")
             resume = next(r for r in resumes if r.path.name == answer["resume"])
             xml, warnings = tailored_xml(resume, answer)
-            docx = work / f"round-{round_}" / "resume.docx"
-            docx.parent.mkdir()
+            folder_ = work / f"round-{round_}"
+            folder_.mkdir()
+            draft = folder_ / "draft.docx"
+            write_docx(resume.path, xml, draft)
+            tailored = read_resume(draft)
+            xml, layout = fit_page(tailored, xml, resume.path, folder_, work)
+            docx = folder_ / "resume.docx"
             write_docx(resume.path, xml, docx)
-            tailored = read_resume(docx)
-            layout = measure(tailored, xml, to_pdf(docx, work))
-            issues = problems(tailored, layout, empty_ok[resume.path.name])
-            ok = empty_ok[resume.path.name]
-            if best is None or _score(layout, issues, ok) < _score(best[1], best[2], best[7]):
-                best = (answer, layout, issues, docx, resume, warnings, round_, ok)
+            to_pdf(docx, work)
+            issues = problems(tailored, layout)
+            if best is None or _score(layout, issues) < _score(best[1], best[2]):
+                best = (answer, layout, issues, docx, resume, warnings, round_)
             if not issues:
                 break
             prompt = "\n\n".join([base, "# Your previous answer", json.dumps(answer, ensure_ascii=False),
@@ -501,7 +653,7 @@ def tailor_job(conn: sqlite3.Connection, settings: Settings, job_id: int, *, mod
                                   "Answer again in full with exactly these fixed, following the layout rules. "
                                   "Count characters exactly (letters, spaces and punctuation, not the ** marks) "
                                   "and land inside each target range. Keep everything else as it was."])
-        answer, layout, issues, docx, resume, warnings, rounds, _ = best
+        answer, layout, issues, docx, resume, warnings, rounds = best
 
         step(total - 1, total)
         folder = output_folder(settings, row["title"], row["company"])
@@ -514,6 +666,8 @@ def tailor_job(conn: sqlite3.Connection, settings: Settings, job_id: int, *, mod
                                                  today or date.today()), letter)
         letter_pages = pdf_lines(to_pdf(letter, work))[0][-1].page
 
+    if layout.closed:  # free lines left by Claude were taken up by the spacing: nothing to fix
+        issues = [i for i in issues if not i.startswith("The page has")]
     warnings += [f"Still to fix by hand: {i}" for i in issues]
     if letter_pages > 1:
         warnings.append(f"The cover letter runs to {letter_pages} pages.")
@@ -522,8 +676,11 @@ def tailor_job(conn: sqlite3.Connection, settings: Settings, job_id: int, *, mod
     missing = answer.get("missing_skills") or []
     notes = [f"# {row['title']} at {row['company']}", "",
              f"- Match: {answer['match_percent']}%", f"- Resume used: {answer['resume']}",
-             f"- Resume: {layout.pages} page(s), {layout.empty_lines:.1f} empty lines at the bottom, "
-             f"{rounds} revision(s)", ""]
+             f"- Resume: {layout.pages} page(s), "
+             + (f"full to the bottom ({layout.extra_space:+.1f} pt before each section heading"
+                + (f", taking up {layout.free_lines:.1f} free line(s)" if layout.free_lines >= 1 else "") + ")"
+                if layout.closed else f"{math.floor(layout.free_lines)} free line(s) left")
+             + f", {rounds} revision(s)", ""]
     if missing:
         notes += ["## Skills added that you don't have yet", "",
                   "Remove any you can't pick up before applying:", "", *(f"- {s}" for s in missing), ""]

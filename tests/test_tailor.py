@@ -2,6 +2,7 @@
 the PDF is measured and Claude is asked to fix short last lines and overflow."""
 
 import json
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date
@@ -82,17 +83,63 @@ def test_answer_goes_into_the_docx_keeping_its_look(tmp_path):
     assert any("g1 came back empty" in w for w in warnings) and any("em dash" in w for w in warnings)
 
 
-def test_problems_name_the_lines_to_fix(tmp_path):
+def _measured(tmp_path):
     r = tailor.read_resume(make_resume(tmp_path / "cv.docx"))
-    r.slots[2].lines, r.slots[2].last_fill = 3, 0.2
-    r.slots[3].lines, r.slots[3].last_fill = 2, 0.9
+    for s, (lines, fill) in zip(r.slots, [(3, 0.9), (3, 0.9), (2, 0.9), (4, 0.9), (1, 0.5), (1, 0.5)]):
+        s.lines, s.last_fill = lines, fill
+    return r
+
+
+def test_too_long_names_how_many_lines_to_save_and_where(tmp_path):
+    r = _measured(tmp_path)
     found = tailor.problems(r, tailor.Layout(pages=2, empty_lines=0, overflow_lines=3))
-    assert found[0].startswith("The resume runs onto page 2: 3 line(s) too long")
-    assert len(found) == 2 and found[1].startswith("a1:") and "last line only 20% full" in found[1]
-    assert "Cut: rewrite it to" in found[1] and "(2 full lines)" in found[1]  # too long: cut a line
-    roomy = tailor.problems(r, tailor.Layout(1, 4.0, 0), empty_ok=2.0)
-    assert roomy[0].startswith("The page is 3 line(s) short")  # 4.0 free vs 1.0 on the original
-    assert "Fill its last line: rewrite it to" in roomy[1] and "(3 full lines)" in roomy[1]
+    assert found[0].startswith("The resume is 3 line(s) too long")
+    assert "Save exactly 3 line(s)" in found[0] and "a2 (4 lines now) to" in found[0]
+    assert "(3 lines" not in found[0]  # only 4-line project bullets are offered
+    assert "aren't enough 4-line project bullets" in found[0]  # one offered for three lines
+
+
+def test_free_lines_must_be_filled(tmp_path):
+    r = _measured(tmp_path)
+    r.slots[3].lines, r.slots[3].last_fill = 3, 0.45
+    found = tailor.problems(r, tailor.Layout(1, 4.0, 0, free_lines=2.4))
+    assert found[0].startswith("The page has 2 free line(s)") and "a2 (3 lines now) to" in found[0]
+    assert found[1].startswith("a2: 3 lines, last line only 45% full. Fill its last line")
+    assert tailor.problems(r, tailor.Layout(1, 4.0, 0, free_lines=0.6))[0].startswith("a2:")  # under a line: spacing
+    r.slots[3].last_fill = 0.09  # one word on the last line: cut it, don't pad it
+    assert "a2: 3 lines, last line only 9% full. Cut: rewrite it to" in tailor.problems(r, tailor.Layout(1, 0, 0))[0]
+    r.slots[3].lines = 5
+    assert tailor.problems(r, tailor.Layout(1, 0, 0))[0].startswith("a2: 5 lines; a bullet is at most 4. Cut")
+
+
+def test_spacing_goes_into_the_paragraph_in_schema_order():
+    p = '<w:p><w:pPr><w:pStyle w:val="CompanyLine"/><w:jc w:val="left"/><w:rPr><w:b/></w:rPr></w:pPr></w:p>'
+    assert tailor.with_space(p, 180) == ('<w:p><w:pPr><w:pStyle w:val="CompanyLine"/><w:spacing w:before="180"/>'
+                                         '<w:jc w:val="left"/><w:rPr><w:b/></w:rPr></w:pPr></w:p>')
+    q = '<w:p><w:pPr><w:spacing w:after="30"/></w:pPr></w:p>'
+    assert tailor.with_space(q, 100) == '<w:p><w:pPr><w:spacing w:before="100" w:after="30"/></w:pPr></w:p>'
+    assert tailor.with_space(tailor.with_space(q, 100), 40).count("w:before=") == 1
+
+
+def test_fit_page_finds_the_most_space_that_still_fits(tmp_path, monkeypatch):
+    source = make_resume(tmp_path / "cv.docx")
+    r = tailor.read_resume(source)
+    assert tailor.gaps(r) == [6]  # the second company line (the only heading is the first)
+
+    def fake_pdf(docx, work):  # one page while the second company has at most 7 pt before it
+        before = re.findall(r'w:before="(\d+)"', zipfile.ZipFile(docx).read("word/document.xml").decode())
+        pdf = docx.with_suffix(".pdf")
+        pdf.write_text("2" if before and int(before[0]) > 140 else "1")
+        return pdf
+
+    monkeypatch.setattr(tailor, "to_pdf", fake_pdf)
+    monkeypatch.setattr(tailor, "pdf_lines",
+                        lambda pdf: ([tailor._Line(int(pdf.read_text()), 0, 0, 1, 1, "x")], 800))
+    monkeypatch.setattr(tailor, "measure", lambda resume, xml, pdf: tailor.Layout(1, 0, 0, pitch=12))
+    xml, layout = tailor.fit_page(r, r.xml, source, tmp_path, tmp_path)
+    assert 6.25 <= layout.extra_space <= 7  # within the search's 0.75 pt
+    assert layout.free_lines < 1
+    assert 'w:before="1' in tailor._PARA.findall(xml)[6]
 
 
 @pytest.fixture
@@ -118,7 +165,7 @@ def _answer(**changes):
 
 
 def test_tailor_job_revises_then_writes_the_folder(settings, conn, kit, monkeypatch):
-    layouts = iter([tailor.Layout(2, 0, 4), tailor.Layout(1, 1.0, 0)])  # too long, then fine
+    layouts = iter([tailor.Layout(2, 0, 4), tailor.Layout(1, 1.0, 0, free_lines=0.4)])  # too long, then fits
 
     def fake_pdf(docx, work):
         pdf = docx.with_suffix(".pdf")
@@ -126,15 +173,15 @@ def test_tailor_job_revises_then_writes_the_folder(settings, conn, kit, monkeypa
         return pdf
 
     monkeypatch.setattr(tailor, "to_pdf", fake_pdf)
-    monkeypatch.setattr(tailor, "measure", lambda r, xml, pdf: (
-        tailor.Layout(1, 1.0, 0) if pdf.name.startswith("original") else next(layouts)))
+    monkeypatch.setattr(tailor, "measure", lambda r, xml, pdf: tailor.Layout(1, 1.0, 0))
+    monkeypatch.setattr(tailor, "fit_page", lambda r, xml, *a: (xml, next(layouts)))
     monkeypatch.setattr(tailor, "pdf_lines", lambda pdf: ([tailor._Line(1, 0, 0, 1, 1, "x")], 800))
     fake = FakeClaude(_answer(), _answer(summary="Shorter."))
     result = tailor.tailor_job(conn, settings, kit, runner=fake, today=date(2026, 12, 2))
 
     assert len(fake.calls) == 2  # asked once, revised once
     command, kwargs = fake.calls[1]
-    assert "runs onto page 2" in kwargs["input"] and "Tailor it." in kwargs["input"]
+    assert "4 line(s) too long" in kwargs["input"] and "Tailor it." in kwargs["input"]
     assert json.loads(command[command.index("--json-schema") + 1])["properties"]["resume"]["enum"] == ["cv.docx"]
     assert result.revisions == 1 and result.pages == 1 and result.match_percent == 80
     folder = settings.database.parent / "applications" / "AI Engineer - Bank"
@@ -143,7 +190,7 @@ def test_tailor_job_revises_then_writes_the_folder(settings, conn, kit, monkeypa
         "Alex_Sample_Cover_Letter.docx", "Alex_Sample_Cover_Letter.pdf", "Alex_Sample_Resume.docx",
         "Alex_Sample_Resume.pdf", "notes.md"]
     notes = (folder / "notes.md").read_text()
-    assert "Kafka" in notes and "Match: 80%" in notes and "## Shortlist" in notes
+    assert "Kafka" in notes and "Match: 80%" in notes and "## Shortlist" in notes and "0 free line(s) left" in notes
     assert "Numbers not found in your files (check them): 9" in notes  # "9 clients" isn't in the sources
     letter = zipfile.ZipFile(folder / "Alex_Sample_Cover_Letter.docx")
     text = letter.read("word/document.xml").decode()
@@ -157,3 +204,39 @@ def test_tailor_needs_a_description_and_a_kit(settings, conn):
     job = db.upsert_job(conn, board, RawJob("1", "AI Engineer", "https://x/1", []))[0]
     with pytest.raises(tailor.TailorError, match="no description"):
         tailor.tailor_job(conn, settings, job)
+
+
+def test_jobs_are_tailored_in_parallel(settings, tmp_path, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from jobradar.web import app as web_app
+
+    db_path = tmp_path / "web.db"
+    db.connect(db_path).close()
+    started, release = [], threading.Event()
+
+    def fake_tailor(conn, settings_, job_id, progress=None):
+        started.append(job_id)
+        release.wait(5)
+        return tailor.Result(tmp_path / f"job-{job_id}", "cv.docx", 70, 1, 1)
+
+    monkeypatch.setattr(tailor, "tailor_job", fake_tailor)
+    client = TestClient(web_app.create_app(settings, db_path))
+    assert client.post("/api/jobs/1/tailor").status_code == 202
+    assert client.post("/api/jobs/2/tailor").status_code == 202  # another job: runs alongside
+    assert client.post("/api/jobs/1/tailor").status_code == 409  # the same job twice: no
+    for _ in range(100):
+        if len(started) == 2:
+            break
+        threading.Event().wait(0.02)
+    assert sorted(started) == [1, 2]  # both running at once
+    assert client.get("/api/jobs/1/tailor").json()["running"] is True
+    release.set()
+    for _ in range(100):
+        if not client.get("/api/jobs/2/tailor").json()["running"]:
+            break
+        threading.Event().wait(0.02)
+    assert "job-2" in client.get("/api/jobs/2/tailor").json()["result"]
+    assert client.get("/api/jobs/3/tailor").json()["name"] is None  # never asked

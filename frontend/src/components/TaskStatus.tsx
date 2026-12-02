@@ -5,7 +5,6 @@ const RUNNING_LABEL: Record<string, string> = {
   boards: "Finding job boards",
   "find-boards": "Finding job boards",
   levels: "Asking the AI model about job levels",
-  tailor: "Writing your resume and cover letter",
 };
 
 /** Progress of the background chore named *name*, or its last result. */
