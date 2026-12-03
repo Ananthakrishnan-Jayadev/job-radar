@@ -204,7 +204,9 @@ How it works:
 Several jobs can be generated at once (4 at a time; more wait their turn).
 
 Needs LibreOffice (`soffice`), `pdftotext` (poppler-utils) and your résumé
-fonts installed, so run it on the laptop; the server image has none of them.
+fonts installed. The Docker image has the first two; on the server, copy the
+kit to `data/apply-kit/` and your fonts to `data/.home/.local/share/fonts/`
+(both git-ignored), or the line counts will be off.
 Each job is one to three Claude answers, each carrying your whole kit
 (roughly 20,000 to 30,000 tokens, estimated from the kit's size).
 

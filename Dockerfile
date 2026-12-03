@@ -19,8 +19,12 @@ RUN npm install --prefix /opt/claude-code @anthropic-ai/claude-code
 FROM python:3.14-slim
 # tzdata: dates on the Applications page are counted in local time (TZ in compose).
 # libstdc++6: Node, which runs Claude Code.
+# libreoffice-writer-nogui, poppler-utils: the tailored resume's PDF and its line
+# count (soffice, pdftotext). fonts-liberation stands in for Arial. Your resume's
+# own fonts (Aptos) aren't free to ship: copy them into data/.home/.local/share/fonts.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata libstdc++6 \
+       libreoffice-writer-nogui poppler-utils fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=claude /usr/local/bin/node /usr/local/bin/node
 COPY --from=claude /opt/claude-code /opt/claude-code
